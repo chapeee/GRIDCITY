@@ -1,8 +1,9 @@
 import { useFrame } from '@react-three/fiber';
+import { scenePalette } from '../design/appearance';
 import { useMemo, useRef } from 'react';
 import { BufferAttribute, BufferGeometry, Color, ShaderMaterial, type LineSegments } from 'three';
 import type { Link } from '@app/shared';
-import { accents, cityGeometry, neutrals } from '../design/tokens';
+import { accents, cityGeometry } from '../design/tokens';
 import type { TowerPlacement } from './city-layout';
 
 interface TopologyLinksProps {
@@ -143,9 +144,9 @@ export function TopologyLinks({ links, towers, focusedId, animate }: TopologyLin
         fog: true,
         uniforms: {
           uTime: { value: 0 },
-          uColor: { value: new Color(neutrals.gridSection).multiplyScalar(2.2) },
+          uColor: { value: new Color(scenePalette.gridSection).multiplyScalar(2.2) },
           uFocusColor: { value: new Color(accents.online) },
-          fogColor: { value: new Color(neutrals.void) },
+          fogColor: { value: new Color(scenePalette.void) },
           fogNear: { value: 60 },
           fogFar: { value: 260 },
         },

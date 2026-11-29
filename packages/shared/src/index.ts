@@ -25,3 +25,8 @@ export * from './alerts';
 export * from './threats';
 export * from './command-text';
 export * from './updates';
+export * from './backup';
+export * from './containers';
+export * from './engines';
+export * from './image-scan';
+export * from './changes';

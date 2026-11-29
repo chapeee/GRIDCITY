@@ -17,6 +17,7 @@ import { useAlerts } from './ui/use-alerts';
 import { EditHostDialog } from './ui/EditHostDialog';
 import { ConnectResourceDialog } from './ui/ConnectResourceDialog';
 import { ManagePanel } from './ui/manage/ManagePanel';
+import { BackupCenter } from './ui/backup/BackupCenter';
 import { EditResourceDialog } from './ui/EditResourceDialog';
 import { HistoryPanel } from './ui/HistoryPanel';
 import { TopToolbar } from './ui/TopToolbar';
@@ -25,6 +26,9 @@ import { SecurityPanel } from './ui/SecurityPanel';
 import { UpcomingPanel } from './ui/UpcomingPanel';
 import { IncidentPanel } from './ui/IncidentPanel';
 import { LogsPanel } from './ui/LogsPanel';
+import { ContainerPanel } from './ui/ContainerPanel';
+import { EnginesPanel } from './ui/EnginesPanel';
+import { ChangesPanel } from './ui/ChangesPanel';
 import { CostsPanel } from './ui/CostsPanel';
 import {
   LiteModeSuggestion,
@@ -104,6 +108,9 @@ export function App() {
       <UpcomingPanel />
       <IncidentPanel />
       <LogsPanel />
+      <ContainerPanel />
+      <EnginesPanel />
+      <ChangesPanel />
       <CostsPanel />
       <RunbookPanel />
       <DoctorPanel />
@@ -111,6 +118,7 @@ export function App() {
       <EditHostDialog />
       <ConnectResourceDialog />
       <ManagePanel />
+      <BackupCenter />
       <EditResourceDialog />
       <AgentPanel />
       <AddHostDialog />

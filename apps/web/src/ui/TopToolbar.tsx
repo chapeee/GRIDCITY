@@ -10,6 +10,7 @@ import { useUiStore } from './ui-store';
 /** Stroke icons, 16 px, drawn in currentColor. */
 const ICONS: Record<string, ReactNode> = {
   plus: <path d="M8 3v10M3 8h10" />,
+  backup: <path d="M2 3h12v2.5H2zM2.8 5.5v8h10.4v-8M8 7.5v4M6.3 9.8 8 11.5l1.7-1.7" />,
   doctor: <path d="M2 8h3l1.5-3 3 6L11 8h3" />,
   rewind: (
     <>
@@ -37,6 +38,18 @@ const ICONS: Record<string, ReactNode> = {
     <>
       <circle cx="8" cy="8" r="5.6" />
       <path d="M9.8 6.2c-.4-.6-1-.9-1.8-.9-1 0-1.7.5-1.7 1.3 0 1.8 3.6.9 3.6 2.8 0 .8-.8 1.3-1.9 1.3-.8 0-1.5-.4-1.9-1M8 4v1.3M8 10.7V12" />
+    </>
+  ),
+  changes: (
+    <>
+      <path d="M2 4.5h9M8.5 2 11 4.5 8.5 7" />
+      <path d="M14 11.5H5M7.5 9 5 11.5 7.5 14" />
+    </>
+  ),
+  engine: (
+    <>
+      <path d="M4.5 4.5h7v7h-7z" />
+      <path d="M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14" />
     </>
   ),
   shield: <path d="M8 1.8 13 3.7v4c0 3-2.1 5.4-5 6.5-2.9-1.1-5-3.5-5-6.5v-4z" />,
@@ -120,7 +133,10 @@ export function TopToolbar() {
       security: store.securityOpen,
       upcoming: store.upcomingOpen,
       logs: store.logsOpen,
+      engines: store.enginesOpen,
+      changes: store.changesTarget !== undefined,
       costs: store.costsOpen,
+      backups: store.backupTab !== null,
       connect: store.connectResourceOpen,
       terminal: store.terminal !== null,
     })),
@@ -149,6 +165,8 @@ export function TopToolbar() {
     state.setSecurityOpen(false);
     state.setUpcomingOpen(false);
     state.setLogsOpen(false);
+    state.setEnginesOpen(false);
+    state.openChanges(undefined);
     state.setCostsOpen(false);
     return useUiStore.getState();
   };
@@ -203,6 +221,13 @@ export function TopToolbar() {
           {upkeep > 0 && <span className="toolbar-count">{upkeep}</span>}
         </ToolButton>
         <ToolButton
+          icon="backup"
+          label="Backups and restore"
+          shortcut="B"
+          active={ui.backups}
+          onClick={() => close().openBackups(ui.backups ? null : 'dashboard')}
+        />
+        <ToolButton
           icon="coin"
           label="Cloud costs"
           shortcut="C"
@@ -215,6 +240,20 @@ export function TopToolbar() {
           shortcut="L"
           active={ui.logs}
           onClick={() => (ui.logs ? close().setLogsOpen(false) : store().setLogsOpen(true))}
+        />
+        <ToolButton
+          icon="changes"
+          label="What changed on the servers"
+          active={ui.changes}
+          onClick={() => (ui.changes ? close().openChanges(undefined) : store().openChanges(null))}
+        />
+        <ToolButton
+          icon="engine"
+          label="Engines: what each server can do"
+          active={ui.engines}
+          onClick={() =>
+            ui.engines ? close().setEnginesOpen(false) : store().setEnginesOpen(true)
+          }
         />
         <ToolButton
           icon="doctor"

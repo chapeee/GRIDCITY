@@ -451,7 +451,22 @@ function ServicesSection({ state }: { state: HostState | undefined }) {
                     : undefined
                 }
               >
-                <span className="hud-container-name">{container.name}</span>
+                {state && useServerLink.getState().source === 'server' ? (
+                  <button
+                    type="button"
+                    className="hud-container-name hud-container-open"
+                    aria-label={`${container.name}: logs, details and actions`}
+                    onClick={() =>
+                      useUiStore
+                        .getState()
+                        .openContainer({ hostId: state.hostId, name: container.name })
+                    }
+                  >
+                    {container.name}
+                  </button>
+                ) : (
+                  <span className="hud-container-name">{container.name}</span>
+                )}
                 <small>
                   {container.status}
                   {live &&

@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { fetchSettings, saveSettings, type SettingsView } from '../data/history-api';
 import { AlertsSettings } from './AlertsSettings';
+import { AppearanceSettings } from './AppearanceSettings';
+import { EnginesSettings } from './EnginesSettings';
 import { UpdatesSettings } from './UpdatesSettings';
 import { useUiStore } from './ui-store';
 
@@ -140,10 +142,14 @@ export function SettingsPanel() {
             <p className="audit-note">DEMO DATA: settings are shown but cannot be saved.</p>
           )}
 
+          <AppearanceSettings />
+
           <AlertsSettings />
 
           {/* Outside the form: it saves on its own and works in demo mode too. */}
           <UpdatesSettings />
+
+          <EnginesSettings />
 
           <form
             className="settings-form"

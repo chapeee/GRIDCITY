@@ -16,7 +16,19 @@ import type {
   ResourceMetric,
   ResourceState,
 } from '@app/shared';
+import {
+  actionsFor,
+  CONTAINER_ACTIONS,
+  DISRUPTIVE_CONTAINER_ACTIONS,
+  isContainerRef,
+  type ContainerAction,
+  type ChangesView,
+  type ContainerActionResult,
+  type ImageScan,
+  type ServerEngines,
+} from '@app/shared';
 import { randomUUID } from 'node:crypto';
+import type { ContainerSnapshot } from '../insights/containers';
 import type { ExecResult } from '../ssh/host-connection';
 import type { AuditLog } from '../storage/audit-log';
 import type { ApprovalGate, ApprovalOutcome } from './approvals';
@@ -42,6 +54,30 @@ export interface FleetAccess {
   diagnose?(id: string): Promise<DoctorReport | null>;
   /** Attack and exposure findings (real mode). */
   threats?(): ThreatsView;
+  /** The engine registry: engines and capabilities per server (real mode). */
+  engines?(): ServerEngines[];
+  /** The latest container check of a server (real mode), null before the first one. */
+  containers?(hostId: string): (ContainerSnapshot & { at: number }) | null;
+  /** The latest vulnerability scan of an image (Trivy), when one was made. */
+  imageScan?(hostId: string, imageId: string): ImageScan | null;
+  /** Change tracking (real mode): observed and audited changes, newest first. */
+  changes?(since: number, until: number, hostId: string | null, limit: number): ChangesView;
+  /** Runs a container action and verifies it (real mode). `by` goes to the audit log. */
+  containerAction?(
+    hostId: string,
+    container: string,
+    action: ContainerAction,
+    by: string,
+  ): Promise<ContainerActionResult>;
+}
+
+export interface ContainerActionInput {
+  server: string;
+  container: string;
+  action: string;
+  reason?: string;
+  client: string;
+  signal?: AbortSignal;
 }
 
 export interface FleetToolsOptions {
@@ -433,6 +469,214 @@ export class FleetTools {
     return this.await(job, input.signal, () => controller.abort());
   }
 
+  /**
+   * What each server can do: engines found, their versions, the capabilities
+   * this SSH user really has, and why the others are missing or denied.
+   */
+  listEngines(server?: string) {
+    const { fleet } = this.options;
+    if (!fleet.engines) {
+      return { error: 'Engine discovery runs with real servers only (this is demo data).' };
+    }
+    const wanted = server ? findHost(fleet.hosts(), server) : undefined;
+    if (server && !wanted) return { error: `There is no server "${server}".` };
+    return {
+      servers: fleet
+        .engines()
+        .filter((s) => !wanted || s.hostId === wanted.id)
+        .map((s) => ({
+          id: s.hostId,
+          name: s.hostName,
+          checkedAt: s.checkedAt ? new Date(s.checkedAt).toISOString() : null,
+          probeError: s.probeError,
+          engines: s.engines
+            .filter((e) => e.status !== 'missing')
+            .map((e) => ({
+              engine: e.engineId,
+              status: e.status,
+              version: e.version,
+              capabilities: e.capabilities,
+              note: e.note,
+              lastSuccess: e.lastSuccessAt ? new Date(e.lastSuccessAt).toISOString() : null,
+            })),
+          missing: s.engines.filter((e) => e.status === 'missing').map((e) => e.engineId),
+        })),
+    };
+  }
+
+  /**
+   * What changed on the servers in a time window: deploys, containers added or
+   * removed, ports opened or closed, packages, reboots (observed) and what was
+   * done through GRIDCITY (audited). The first answer to "why did it break?".
+   */
+  whatChanged(input: { server?: string; hours?: number; until?: string }) {
+    const { fleet } = this.options;
+    if (!fleet.changes) {
+      return { error: 'Change tracking runs with real servers only (this is demo data).' };
+    }
+    const host = input.server ? findHost(fleet.hosts(), input.server) : undefined;
+    if (input.server && !host) return { error: `There is no server "${input.server}".` };
+    const until = input.until ? Date.parse(input.until) : Date.now();
+    if (!Number.isFinite(until)) return { error: '"until" must be an ISO date and time.' };
+    const hours = Math.min(Math.max(input.hours ?? 24, 1), 24 * 90);
+    const since = until - hours * 3_600_000;
+    const view = fleet.changes(since, until, host?.id ?? null, 300);
+    const names = new Map(fleet.hosts().map((h) => [h.id, h.name]));
+    return {
+      window: { since: new Date(since).toISOString(), until: new Date(until).toISOString() },
+      count: view.changes.length,
+      changes: view.changes.map((c) => ({
+        at: new Date(c.at).toISOString(),
+        server: names.get(c.hostId) ?? c.hostId,
+        kind: c.kind,
+        what: c.subject,
+        from: c.from,
+        to: c.to,
+        detail: c.detail,
+        source: c.source,
+      })),
+      trackingSince: Object.fromEntries(
+        Object.entries(view.trackingSince)
+          .filter(([id]) => !host || id === host.id)
+          .map(([id, at]) => [names.get(id) ?? id, new Date(at).toISOString()]),
+      ),
+      note:
+        'Observed changes are differences between successive readings: containers and ports every minute or so, ' +
+        'packages twice a day, reboots from uptime. Nothing before "trackingSince" is known.',
+    };
+  }
+
+  /** Containers per server, from the latest container check, with the actions each allows. */
+  listContainers(server?: string) {
+    const { fleet } = this.options;
+    const hosts = server
+      ? [findHost(fleet.hosts(), server)].filter((h): h is Host => Boolean(h))
+      : fleet.hosts();
+    if (server && hosts.length === 0) return { error: `There is no server "${server}".` };
+    return {
+      servers: hosts.map((host) => {
+        const snapshot = fleet.containers?.(host.id) ?? null;
+        return {
+          id: host.id,
+          name: host.name,
+          engine: snapshot ? snapshot.docker : 'not checked yet',
+          checkedAt: snapshot ? new Date(snapshot.at).toISOString() : null,
+          containers: (snapshot?.containers ?? []).map((c) => ({
+            name: c.name,
+            image: c.image,
+            state: c.state,
+            health: c.health,
+            restarts: c.restarts,
+            cpuPercent: c.cpuPercent,
+            memory: c.memory,
+            actions: actionsFor(c.state),
+            vulnerabilities: vulnerabilitiesOf(
+              c.imageId ? (fleet.imageScan?.(host.id, c.imageId) ?? null) : null,
+            ),
+          })),
+        };
+      }),
+    };
+  }
+
+  /**
+   * Starts, stops, restarts, pauses or unpauses a container after the user
+   * allows it on a card (stop, restart and pause ask even on a trusted
+   * server), then reports what GRIDCITY verified afterwards.
+   */
+  async containerAction(input: ContainerActionInput): Promise<RunCommandResult> {
+    const { fleet, gate, audit } = this.options;
+    const perform = fleet.containerAction?.bind(fleet);
+    if (fleet.demoMode() || !perform) {
+      return refused('The app is showing demo data; there are no real containers.');
+    }
+    const action = input.action.trim().toLowerCase() as ContainerAction;
+    if (!CONTAINER_ACTIONS.includes(action)) {
+      return refused(
+        `Unknown action "${input.action}". Use one of: ${CONTAINER_ACTIONS.join(', ')}.`,
+      );
+    }
+    const container = input.container.trim();
+    if (!isContainerRef(container)) return refused('That is not a container name or id.');
+    const host = findHost(fleet.hosts(), input.server);
+    if (!host) return refused(`There is no server "${input.server}".`);
+    if (!fleet.isConnected(host.id)) {
+      return refused(`${host.name} is not connected right now, so nothing can run on it.`);
+    }
+    const job: Job = {
+      id: randomUUID(),
+      serverName: host.name,
+      needsInput: false,
+      phase: 'asking',
+      promise: Promise.resolve(refused('not started')),
+      result: null,
+    };
+    const controller = new AbortController();
+    const shown = `docker ${action} ${container}`;
+    const verb = { stop: 'stops', pause: 'pauses', restart: 'restarts' } as const;
+    job.promise = (async (): Promise<FinalResult> => {
+      const outcome = await gate.request(
+        {
+          id: job.id,
+          hostId: host.id,
+          hostName: host.name,
+          command: shown,
+          reason: input.reason?.trim() || null,
+          client: input.client,
+          risk: DISRUPTIVE_CONTAINER_ACTIONS.has(action)
+            ? `${verb[action as keyof typeof verb]} a running container`
+            : null,
+        },
+        controller.signal,
+      );
+      if (!outcome.allowed) {
+        audit?.append(
+          'agent_command_denied',
+          host.id,
+          `${input.client} (${outcome.why}): ${shown}`,
+        );
+        return refused(
+          outcome.why === 'denied'
+            ? `The user denied it.${outcome.note ? ` The user said: "${outcome.note}"` : ''} Do not retry.`
+            : 'Nobody allowed it, so nothing was done.',
+        );
+      }
+      job.phase = 'running';
+      try {
+        const by = outcome.by === 'you' ? 'you' : 'trusted server';
+        const result = await perform(
+          host.id,
+          container,
+          action,
+          `${input.client}, allowed by ${by}`,
+        );
+        const v = result.verification;
+        const summary = !result.accepted
+          ? `NOT DONE: the engine refused: ${result.error ?? 'unknown error'}`
+          : v.verified
+            ? `DONE and VERIFIED: ${v.detail}`
+            : `The engine accepted it, but it is NOT VERIFIED: ${v.detail} Tell the user; do not claim it worked.`;
+        const health = v.health ? `, health: ${v.health}` : '';
+        return {
+          state: 'done',
+          serverId: host.id,
+          exitCode: result.accepted && v.verified ? 0 : 1,
+          stdout: `${summary}\nstate: ${v.state ?? 'unknown'}${health} (${result.engine}, ${(result.durationMs / 1000).toFixed(1)} s)`,
+          stderr: '',
+          note: outcome.note,
+        };
+      } catch (error) {
+        return refused(`It could not be done on ${host.name}: ${(error as Error).message}`);
+      }
+    })();
+    this.jobs.set(job.id, job);
+    void job.promise.then((result) => {
+      job.result = result;
+      setTimeout(() => this.jobs.delete(job.id), RESULT_KEEP_MS).unref?.();
+    });
+    return this.await(job, input.signal, () => controller.abort());
+  }
+
   /** Picks up a command that answered "waiting" earlier. */
   async waitForCommand(requestId: string, signal?: AbortSignal): Promise<RunCommandResult> {
     const job = this.jobs.get(requestId.trim());
@@ -719,4 +963,23 @@ function headAndTail(text: string): string {
   if (text.length <= OUTPUT_HEAD_CHARS + OUTPUT_TAIL_CHARS) return text;
   const dropped = text.length - OUTPUT_HEAD_CHARS - OUTPUT_TAIL_CHARS;
   return `${text.slice(0, OUTPUT_HEAD_CHARS)}\n… [${dropped} characters cut] …\n${text.slice(-OUTPUT_TAIL_CHARS)}`;
+}
+
+/** A scan's counts for the AI, or why there are none. */
+function vulnerabilitiesOf(scan: ImageScan | null) {
+  if (!scan) return 'not scanned (needs Trivy on the server: see list_engines)';
+  if (scan.error) return `scan failed: ${scan.error}`;
+  return {
+    scannedAt: new Date(scan.scannedAt).toISOString(),
+    critical: scan.counts.CRITICAL,
+    high: scan.counts.HIGH,
+    medium: scan.counts.MEDIUM,
+    low: scan.counts.LOW,
+    withFix: scan.fixable,
+    worst: scan.vulnerabilities
+      .slice(0, 5)
+      .map(
+        (v) => `${v.id} ${v.severity} ${v.pkg} ${v.installed}${v.fixed ? ` -> ${v.fixed}` : ''}`,
+      ),
+  };
 }

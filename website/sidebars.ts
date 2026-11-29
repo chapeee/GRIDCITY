@@ -37,6 +37,9 @@ const sidebars: SidebarsConfig = {
         'guides/operations',
         'guides/history-and-settings',
         'guides/docker',
+        'guides/containers',
+        'guides/engines',
+        'guides/what-changed',
       ],
     },
     {

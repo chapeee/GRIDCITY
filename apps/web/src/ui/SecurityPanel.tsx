@@ -20,6 +20,7 @@ const SOURCE_LABEL: Record<ThreatFinding['source'], string> = {
   wazuh: 'Wazuh',
   falco: 'Falco',
   guardduty: 'GuardDuty',
+  trivy: 'Trivy',
 };
 
 /** Findings that describe a state the user may have created on purpose. */

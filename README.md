@@ -165,6 +165,10 @@ Apps that only speak stdio can reach it through a bridge such as
 | `list_resources`    | databases, buckets, probes and load balancers with their metrics                                                              | yes       |
 | `list_runbooks`     | saved diagnostic and maintenance commands and where they apply                                                                | yes       |
 | `run_command`       | runs a shell command on one server **after you approve it**                                                                   | no        |
+| `what_changed`      | deploys, containers, ports, packages and reboots in a time window, plus actions through GRIDCITY                              | yes       |
+| `list_engines`      | the engines each server has (Docker, Trivy, CrowdSec…) and the capabilities this SSH user really has                          | yes       |
+| `list_containers`   | containers with state, health, allowed actions and image vulnerability counts                                                 | yes       |
+| `container_action`  | start, stop, restart, pause or resume a container **after you approve it**, and whether the result was **verified**           | no        |
 | `wait_for_command`  | collects the result of a command that was still waiting for your approval                                                     | yes       |
 
 ### You stay in charge
@@ -553,6 +557,59 @@ Try it on purpose: `node scripts/security-lab.mjs up` starts a lab server with C
 Fail2ban and two attackers on a private Docker network; `attack` runs real brute force, password
 guessing and backdoor accounts against it.
 
+## Containers, engines and what changed
+
+- **Containers.** Click a container in a server's panel: logs, details (environment variable names
+  only, never values), and start / stop / restart / pause / resume. After every action GRIDCITY
+  watches the container until it can **prove** the result (state, start time, health check); if it
+  cannot, it says **not verified**. Removing containers is not offered.
+  [Containers guide](https://chapeee.github.io/GRIDCITY/docs/guides/containers/).
+- **Image vulnerabilities.** Switch it on in Settings → Engines (it is off by default). Where
+  [Trivy](https://trivy.dev) is installed on a server, the images of running containers are then
+  scanned there (never uploaded), a couple at a time at the lowest CPU priority. Critical and high vulnerabilities become findings; the Vulnerabilities tab lists every
+  package with its fixed version.
+- **Engines.** The Engines panel shows, per server, which open-source tools GRIDCITY can use and
+  the capabilities this SSH user really has. Features appear only where their capability exists; a
+  missing engine never breaks anything else. **Solve now** hands a broken or missing engine to your
+  AI agent, which looks first, explains the fix and asks before every command.
+  [Engines guide](https://chapeee.github.io/GRIDCITY/docs/guides/engines/).
+- **What changed.** Deploys (same container, new image), containers added or removed, ports opened
+  or closed, packages and reboots, next to what was done through GRIDCITY: in the Changes panel, the
+  incident timeline and the `what_changed` MCP tool.
+  [What changed guide](https://chapeee.github.io/GRIDCITY/docs/guides/what-changed/).
+
+All of it is free and runs on your machine and your servers: no account, no paid API, no limits.
+
+## Backups & Restore
+
+The Backup Center (**B**, or **Backups** at the top right) backs up what you already connected,
+with the logins GRIDCITY already has: PostgreSQL, MySQL / MariaDB, MongoDB, Redis / Valkey,
+SQLite, SQL Server, Firebird, Docker volumes and containers, files and folders, or any command
+of your own. **Discover** lists the databases, containers, volumes and folders on this machine
+and every connected server; pick one and the job is filled in.
+
+- **Destinations**: local folders, S3 and S3-compatible storage (your connected storage
+  accounts), and SFTP (any connected server). Browse folders and buckets, create folders, test
+  before saving, send one backup to several places. Each upload is tracked on its own.
+- **Native tools**: `pg_dump`, `mysqldump`, `mongodump`, Redis `DUMP`, `VACUUM INTO`,
+  `BACKUP DATABASE`, `gbak`, `tar`, run in a temporary Docker container, inside the database's
+  container, installed on a server, or by GRIDCITY itself. Passwords never appear in a command line.
+- **Incremental and differential** for files, **differential** for SQL Server; gzip or zstd;
+  optional AES-256-GCM encryption with your passphrase; SHA-256 of every file, checked again after
+  each upload; a manifest next to every backup.
+- **Schedules** (cron) and **retention** (last N, daily, weekly, monthly, by age; nothing is ever
+  deleted without a rule), history, automatic cleanup.
+- **Restore** to the original place or somewhere else (another server, database name, folder or
+  volume). Every file of the chain is downloaded and proven intact before anything is changed,
+  and you confirm by typing the target's name.
+- **Live progress**: percentages only where they are real, speed, time left, per destination,
+  with the log streaming next to it. **Notifications** in the app and on your alert channels
+  (email, chat, ntfy…) for failures, storage errors, successes and restores.
+- Interrupted backups are cleaned up on the next start; finished backups and your files are never
+  touched by updates.
+
+Details, file format and how to decrypt by hand: [docs/BACKUPS.md](docs/BACKUPS.md).
+
 ## Upcoming: expiry dates, full disks, late backups
 
 The Upcoming panel (**U**) lists everything dated, soonest first, with alerts 30, 7 and 1 days
@@ -681,7 +738,12 @@ frames are slow), the audit log, importing from `~/.ssh/config`, and replaying t
   listening ports and, where allowed with `sudo -n`, CrowdSec and Fail2ban; every few minutes
   Docker and the installed packages. It installs nothing and changes nothing on your servers.
 - It changes a server only when **you** click a fix (block an address, lock an account) after
-  seeing the exact command, or run a runbook or a terminal command yourself.
+  seeing the exact command, start / stop / restart / pause a container, or run a runbook or a
+  terminal command yourself.
+- Every 10 minutes it checks which engines are installed (`command -v`, `--version`, a read-only
+  `docker info`). Image scanning is **off until you switch it on** (Settings → Engines); then,
+  where Trivy is installed, it runs `trivy image` on the images of running containers, at the
+  lowest CPU priority.
 - When you jack in, it opens an interactive shell on the existing connection. What you type runs
   with that user's permissions, exactly like `ssh`.
 - It keeps an **append-only audit log** of connections, host key refusals and terminal sessions
@@ -775,7 +837,7 @@ Code and config read `PROJECT_NAME` and never hardcode the name. Package names a
 ```
 .
 ├── apps/
-│   ├── server/          # Fastify server: SSH, metrics, state hub, terminals (loopback only)
+│   ├── server/          # Fastify server: SSH, metrics, state hub, terminals, backups (loopback only)
 │   └── web/             # Vite + React + three.js client; design tokens in src/design/tokens.ts
 ├── packages/
 │   └── shared/          # Zod schemas, protocols, status rules, demo fleet

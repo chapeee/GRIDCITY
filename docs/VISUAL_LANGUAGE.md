@@ -10,8 +10,13 @@ Status: **v0.1**. Driven by live server data (or the demo fleet, always badged).
 ## Palette
 
 Derived from the entrance of [myselfraj.com](https://myselfraj.com): a blue-black void, a cyan
-"city of light" glow and icy text, set in IBM Plex Mono (bundled locally). At most **three
-accents**; everything else is neutral.
+"city of light" glow and icy text. At most **three accents**; everything else is neutral.
+
+Text is set in the system sans-serif by default; logs, command output and keys use IBM Plex Mono
+(bundled locally). Each viewer can pick a theme (Default, Sun, Galaxy, Aurora), a font, and the
+background and line colours in Settings → Appearance (`apps/web/src/design/appearance.ts`). Themes change only
+the neutrals below (void, base, surface, grid, line); the three accents never change, so a status
+reads the same in every theme.
 
 | Token                  | Value                   | Used for                                              |
 | ---------------------- | ----------------------- | ----------------------------------------------------- |

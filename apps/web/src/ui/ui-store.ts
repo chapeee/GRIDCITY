@@ -2,11 +2,15 @@ import { create } from 'zustand';
 import { readStoredJson, writeStoredJson } from './browser-storage';
 
 const LITE_MODE_KEY = 'preferences:lite-mode';
+const SHOW_MISSING_ENGINES_KEY = 'preferences:show-missing-engines';
 const INTRO_SEEN_KEY = 'preferences:intro-seen';
 const NOTIFICATIONS_KEY = 'preferences:desktop-notifications';
 
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+export type BackupTab =
+  'dashboard' | 'discover' | 'jobs' | 'history' | 'destinations' | 'restore' | 'notifications';
 
 /** A short message shown at the bottom of the screen. */
 export interface Notice {
@@ -23,6 +27,9 @@ interface UiStore {
   paletteOpen: boolean;
   /** Lite mode: no post-processing, no particles. Remembered per browser. */
   liteMode: boolean;
+  /** Engines panel: also list engines that are not installed (Settings → Engines). */
+  showMissingEngines: boolean;
+  setShowMissingEngines(show: boolean): void;
   perfOverlayVisible: boolean;
   tuningPanelVisible: boolean;
   /** Set once the slow-frame suggestion was shown, so it never nags twice. */
@@ -52,8 +59,16 @@ interface UiStore {
   upcomingOpen: boolean;
   /** Log search across servers. */
   logsOpen: boolean;
+  /** The engine registry panel. */
+  enginesOpen: boolean;
+  /** The Changes panel: undefined closed, null every server, or one server id. */
+  changesTarget: string | null | undefined;
+  /** One container: details, logs and actions (null: closed). */
+  containerTarget: { hostId: string; name: string } | null;
   /** Cloud costs. */
   costsOpen: boolean;
+  /** The Backup Center (full screen): null = closed, otherwise the tab. */
+  backupTab: BackupTab | null;
   /** The incident timeline: what happened around a moment (optionally for one building). */
   incident: { at: number; targetId: string | null } | null;
   /** The host being edited (rename, district, thresholds), or null. */
@@ -100,13 +115,22 @@ interface UiStore {
   setAuditLogOpen(open: boolean): void;
   setAddHostOpen(open: boolean): void;
   setAgentPanelOpen(open: boolean): void;
+  /** A request for the AI agent from a "Solve now" button, waiting until an agent is ready. */
+  agentRequest: { title: string; text: string } | null;
+  /** Opens the agent panel with a request; it is sent as soon as an agent is ready. */
+  askAgent(request: { title: string; text: string }): void;
+  clearAgentRequest(): void;
   openHistory(target: string | null | undefined): void;
   setSettingsOpen(open: boolean): void;
   /** Opens Security for one building (targetId) or for the whole city (null, the default). */
   setSecurityOpen(open: boolean, targetId?: string | null): void;
   setUpcomingOpen(open: boolean): void;
   setLogsOpen(open: boolean): void;
+  openContainer(target: { hostId: string; name: string } | null): void;
+  setEnginesOpen(open: boolean): void;
+  openChanges(target: string | null | undefined): void;
   setCostsOpen(open: boolean): void;
+  openBackups(tab: BackupTab | null): void;
   openIncident(incident: { at: number; targetId: string | null } | null): void;
   setEditHostId(hostId: string | null): void;
   setConnectResourceOpen(open: boolean): void;
@@ -143,6 +167,9 @@ const SIDE_PANELS_CLOSED = {
   securityTarget: null,
   upcomingOpen: false,
   logsOpen: false,
+  containerTarget: null,
+  enginesOpen: false,
+  changesTarget: undefined,
   costsOpen: false,
   auditLogOpen: false,
   settingsOpen: false,
@@ -156,6 +183,11 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   focusedHostId: null,
   paletteOpen: false,
   liteMode: readStoredJson(LITE_MODE_KEY, false),
+  showMissingEngines: readStoredJson(SHOW_MISSING_ENGINES_KEY, false),
+  setShowMissingEngines: (show) => {
+    writeStoredJson(SHOW_MISSING_ENGINES_KEY, show);
+    set({ showMissingEngines: show });
+  },
   perfOverlayVisible: import.meta.env.DEV,
   tuningPanelVisible: false,
   liteSuggestionShown: false,
@@ -174,7 +206,11 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   securityTarget: null,
   upcomingOpen: false,
   logsOpen: false,
+  containerTarget: null,
+  enginesOpen: false,
+  changesTarget: undefined,
   costsOpen: false,
+  backupTab: null,
   incident: null,
   editHostId: null,
   connectResourceOpen: false,
@@ -228,6 +264,9 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set(open ? { ...SIDE_PANELS_CLOSED, auditLogOpen: true } : { auditLogOpen: false }),
   setAddHostOpen: (open) => set({ addHostOpen: open, paletteOpen: false }),
   setAgentPanelOpen: (open) => set({ agentPanelOpen: open, paletteOpen: false }),
+  agentRequest: null,
+  askAgent: (request) => set({ agentRequest: request, agentPanelOpen: true, paletteOpen: false }),
+  clearAgentRequest: () => set({ agentRequest: null }),
   openHistory: (target) =>
     set(
       target === undefined
@@ -244,6 +283,17 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set(open ? { ...SIDE_PANELS_CLOSED, upcomingOpen: true } : { upcomingOpen: false }),
   setLogsOpen: (open) =>
     set(open ? { ...SIDE_PANELS_CLOSED, logsOpen: true } : { logsOpen: false }),
+  openContainer: (target) =>
+    set(target ? { ...SIDE_PANELS_CLOSED, containerTarget: target } : { containerTarget: null }),
+  openChanges: (target) =>
+    set(
+      target !== undefined
+        ? { ...SIDE_PANELS_CLOSED, changesTarget: target }
+        : { changesTarget: undefined },
+    ),
+  setEnginesOpen: (open) =>
+    set(open ? { ...SIDE_PANELS_CLOSED, enginesOpen: true } : { enginesOpen: false }),
+  openBackups: (tab) => set({ backupTab: tab, paletteOpen: false }),
   setCostsOpen: (open) =>
     set(open ? { ...SIDE_PANELS_CLOSED, costsOpen: true } : { costsOpen: false }),
   openIncident: (incident) =>

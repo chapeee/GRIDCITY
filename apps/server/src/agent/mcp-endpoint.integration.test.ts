@@ -129,15 +129,19 @@ describe('MCP endpoint', () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'container_action',
       'diagnose',
       'get_topology',
       'incident_report',
+      'list_containers',
+      'list_engines',
       'list_resources',
       'list_runbooks',
       'list_servers',
       'run_command',
       'security_findings',
       'wait_for_command',
+      'what_changed',
     ]);
 
     const result = await client.callTool({ name: 'list_servers', arguments: {} });

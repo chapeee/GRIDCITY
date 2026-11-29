@@ -10,12 +10,19 @@ description: 'Publish to npm and GHCR, build the desktop installers, list the ap
 2. For a major or minor release (1.0, 1.1, 2.0…), update the banner at the top of this site:
    `announcementBar` in `website/docusaurus.config.ts`. Change its text to the new version and
    what's new, and change its `id` too, so people who closed the old banner see the new one.
-3. Commit, then tag and push:
+3. Do all of this on a release branch, never on `main`: commit there, push the branch and open a
+   pull request. Only the owner merges into `main`.
+4. After the merge, the owner tags the merged commit on `main` and pushes the tag. The tag must
+   match the version in `package.json`, or the workflow stops:
 
 ```bash
-git tag v0.2.0
-git push origin main --tags
+git switch main && git pull
+git tag v1.2.0
+git push origin v1.2.0
 ```
+
+Contributors and AI agents prepare the release branch but never push to `main` or push a `v*` tag
+on their own: the tag publishes to npm, GHCR and GitHub Releases, which can't be taken back.
 
 The **Release** workflow then checks everything, publishes `gridcity` to npm with provenance,
 pushes `ghcr.io/chapeee/gridcity:<version>` and `:latest` for amd64 and arm64, and creates the

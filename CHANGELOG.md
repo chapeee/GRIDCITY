@@ -1,5 +1,76 @@
 # Changelog
 
+## Unreleased
+
+**Containers, engines and what changed.** Everything here is free in the open-source edition, runs
+on your machine and your servers, and needs no account or paid service. Updating keeps all your
+data; the database gains one table (and is copied to `backups/` first, as every update does).
+
+- **Container operations.** Logs (tail, time window), details (environment variable names only,
+  secret-looking labels and arguments redacted) and start / stop / restart / pause / resume for
+  Docker and Podman containers. Every action is **verified** by watching the container afterwards
+  (state, new start time, health check) and reported as _not verified_ otherwise; disruptive ones
+  ask again; all are audited. AI agents get `list_containers` and `container_action` (approval card
+  for every action).
+- **Engine registry.** Per server, which engines GRIDCITY can use (Docker, Podman, Kubernetes,
+  Trivy, CrowdSec, Fail2ban, journald, systemd, restic), their versions, the capabilities this SSH
+  user really has, how to fix a denied one, and a manifest for each (rights, data read, cost,
+  licence). Features follow capabilities; failing servers are paused by a circuit breaker; status
+  changes are audited. New **Engines** panel and `list_engines` MCP tool. **Solve now** (or
+  **Install with AI**) on an engine with a problem hands it to the AI agent with the facts and the
+  rules (look first, explain, smallest change); every command still needs your approval. With no
+  agent running, the request waits in the agent panel, or can be copied to your own MCP app.
+- **Image vulnerability scanning with Trivy**, where it is installed: images of running containers,
+  scanned on the server at the lowest CPU priority, a couple per round, rescanned when they change or
+  after a day. Critical and high vulnerabilities become findings; a **Vulnerabilities** tab per
+  container; counts in `list_containers`. **Off by default**: switch it on in Settings → Engines.
+- **Appearance** (Settings → Appearance, saved per browser): three new themes (**Sun**, **Galaxy**,
+  **Aurora**) next to the default, the UI font (system sans-serif by default, Arial, Verdana or the
+  original mono), and the background and line colours as swatches. The 3D city follows the theme;
+  status colours never change.
+- **What changed.** Deploys (same container name, new image), containers added or removed, ports
+  opened or closed, packages installed, removed or upgraded, and reboots are recorded by comparing
+  successive readings, and merged with actions taken through GRIDCITY. New **What changed** panel,
+  entries in the incident timeline, and the `what_changed` MCP tool.
+
+**Backups & Restore.** GRIDCITY now backs up and restores what you already connected, with the
+logins it already has: no second set of credentials. Open it with **B** or **Backups** at the top
+right. Updating keeps all your data; the database gains new tables only (and is copied to
+`backups/` first, as every update does).
+
+- **Back up** PostgreSQL (`pg_dump`), MySQL / MariaDB (`mysqldump`), MongoDB (`mongodump`, or
+  GRIDCITY's own driver export), Redis / Valkey (`DUMP` of every key with its TTL), SQLite
+  (`VACUUM INTO`, or `sqlite3 .backup` on a server), SQL Server (`BACKUP DATABASE` with checksum and
+  `RESTORE VERIFYONLY`), Firebird (`gbak`), Docker volumes and containers, files and folders, and
+  any command of your own. Tools run in a temporary Docker container, inside the database's
+  container, installed on a server, or inside GRIDCITY; passwords never appear in a command line.
+- **Discover** what to back up: connected databases, plus Docker containers (databases recognised
+  by image), volumes and common folders on this machine and every connected server.
+- **Store** on local folders, S3 / S3-compatible storage (your connected accounts) and SFTP (any
+  connected server). Browse folders and buckets, create folders, test, name destinations, use
+  several per job, and add a new one without leaving the job. Every upload is tracked on its own,
+  written as `.partial` (or a multipart upload) until complete, and checked by size and SHA-256.
+- **Full, incremental and differential** backups (files; differential for SQL Server), gzip or
+  zstd, optional AES-256-GCM encryption with your passphrase, a manifest next to every backup.
+- **Schedules** (cron, server time; a run missed while closed runs at the next start) and
+  **retention** (last N, daily, weekly, monthly, by age). Nothing is deleted without a rule, chains
+  stay restorable, and only files GRIDCITY recorded are removed.
+- **Restore** to the original place or another server, database, folder or volume. Every file of
+  the chain is downloaded, checked, decrypted and decompressed before anything is written; you
+  confirm by typing the target's name; a check runs afterwards. SQLite keeps the previous file;
+  containers come back as a new image.
+- **Live progress** over Server-Sent Events: percentages only where they are measurable (a moving
+  bar otherwise), speed, time left, per destination, live logs. Dashboard with backup health,
+  active jobs, success and failure counts, storage per destination, upcoming runs and activity.
+- **Notifications** in the app and on your alert channels: a new **Backups** event on every
+  channel (on by default) for failures, storage errors, successes and finished restores.
+- **Safe by default**: interrupted backups are marked and cleaned up at the next start, removing a
+  job keeps its backups, a destination in use cannot be removed and removing one deletes no files,
+  every change is in the audit log. Verify any backup on demand (download, SHA-256, decrypt).
+- Tested against real PostgreSQL, MySQL, MongoDB, Redis, SQL Server, Firebird, Docker, an SSH/SFTP
+  server and MinIO: every source backed up and restored somewhere else, and the data checked
+  (`backup.integration.test.ts`). Full guide: [docs/BACKUPS.md](docs/BACKUPS.md).
+
 ## 1.0.2 · 2026-11-15
 
 - **GRIDCITY tells you when a new version is out.** Once a day the app asks GitHub's public

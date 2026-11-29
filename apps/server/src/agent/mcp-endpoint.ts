@@ -244,6 +244,96 @@ export function buildMcpServer(options: McpEndpointOptions, client: string): Mcp
   );
 
   server.registerTool(
+    'list_engines',
+    {
+      title: 'What each server can do',
+      description:
+        'The engine registry: Docker, Podman, Kubernetes, Trivy, CrowdSec, Fail2ban, journald, systemd and restic per server, ' +
+        'with version, status (active, denied, degraded, error) and the capabilities the SSH user really has. ' +
+        'Check it before suggesting something a server cannot do; "note" says how to fix a denied engine.',
+      inputSchema: z.object({
+        server: z.string().optional().describe('Server id or name; omit for every server.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (input) => json(options.tools.listEngines(input.server)),
+  );
+
+  server.registerTool(
+    'what_changed',
+    {
+      title: 'What changed on the servers',
+      description:
+        'Changes in a time window, newest first: containers deployed (same name, new image), added or removed, ' +
+        'ports opened or closed, packages installed, removed or upgraded, reboots (all observed on the servers), ' +
+        'and actions taken through GRIDCITY (source "gridcity"). Use it first when something broke: ' +
+        'what changed shortly before is the usual cause.',
+      inputSchema: z.object({
+        server: z.string().optional().describe('Server id or name; omit for every server.'),
+        hours: z
+          .number()
+          .min(1)
+          .max(2160)
+          .optional()
+          .describe('How far back to look from "until" (default 24).'),
+        until: z
+          .string()
+          .optional()
+          .describe('End of the window as an ISO date and time (default now), e.g. when it broke.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (input) => json(options.tools.whatChanged(input)),
+  );
+
+  server.registerTool(
+    'list_containers',
+    {
+      title: 'Containers on the servers',
+      description:
+        'Docker or Podman containers per server from the latest check: image, state, health, restarts, CPU, memory ' +
+        'and the actions each one allows now (start, stop, restart, pause, unpause). ' +
+        'engine "denied" means Docker is installed but the SSH user may not use it.',
+      inputSchema: z.object({
+        server: z.string().optional().describe('Server id or name; omit for every server.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (input) => json(options.tools.listContainers(input.server)),
+  );
+
+  server.registerTool(
+    'container_action',
+    {
+      title: 'Start, stop, restart, pause or unpause a container',
+      description:
+        `Acts on one container after the user allows it in ${appName} (stop, restart and pause always ask). ` +
+        'Then GRIDCITY watches the container and reports whether the result is VERIFIED (expected state reached, ' +
+        'still there a moment later, health check not unhealthy). Never tell the user it worked unless it says VERIFIED. ' +
+        'Like run_command it may answer WAITING with a request_id: then call wait_for_command. Removing containers is not offered.',
+      inputSchema: z.object({
+        server: z.string().describe('Server id or name from list_servers.'),
+        container: z.string().describe('Container name or id from list_containers.'),
+        action: z.enum(['start', 'stop', 'restart', 'pause', 'unpause']),
+        reason: z.string().optional().describe('One sentence for the user: why.'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    async (input, ctx) => {
+      const result = await options.tools.containerAction({
+        server: input.server,
+        container: input.container,
+        action: input.action,
+        reason: input.reason,
+        client,
+        signal: ctx.mcpReq.signal,
+      });
+      const { text, isError } = describeRunResult(result, appName);
+      return { content: [{ type: 'text', text }], isError };
+    },
+  );
+
+  server.registerTool(
     'run_command',
     {
       title: 'Run a command on a server',

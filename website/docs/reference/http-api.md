@@ -44,6 +44,14 @@ Origin, except `/mcp` called by a local program with a Bearer token.
 | `GET /api/threats/:id/fixes`, `POST …/:id/fix`        | the fixes a finding offers; `{ fixId }` applies one (audited)                |
 | `GET/POST /api/backups`, `DELETE …/:id`               | backup checks: list, add or edit, remove                                     |
 | `GET /api/containers/:id`                             | latest containers (CPU, memory, restarts) and pods on a server               |
+| `GET /api/containers/:hostId/:name/inspect`           | one container's details (env variable names only, secrets redacted)          |
+| `GET /api/containers/:hostId/:name/logs?tail=&since=` | its last lines (`since`: 15m, 1h, 24h)                                       |
+| `POST /api/containers/:hostId/:name/action`           | `{ action }`: start, stop, restart, pause, unpause; returns the verification |
+| `GET /api/containers/:hostId/:name/vulnerabilities`   | the latest Trivy scan of the container's image                               |
+| `GET/PUT /api/images/settings`                        | `{ enabled }`: image vulnerability scanning on or off (audited)              |
+| `POST /api/images/scan`                               | start a scan round now (202; results arrive in the background)               |
+| `GET /api/engines`, `POST /api/engines/check`         | engines and capabilities per server; `{ hostId? }` checks now                |
+| `GET /api/changes?hostId=&hours=&since=&until=`       | what changed (observed and through GRIDCITY), newest first                   |
 | `GET /api/incident?at=&minutes=&target=`              | everything recorded around a moment                                          |
 | `POST /api/logs/search`                               | `{ query, since, regex, sources, hostIds }`: search logs on servers          |
 | `GET/PUT /api/costs`                                  | cloud costs per AWS account; `{ enabled }` turns tracking on or off          |

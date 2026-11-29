@@ -394,6 +394,7 @@ function mergeSameAttack(drafts: ThreatDraft[]): ThreatDraft[] {
     wazuh: 2,
     falco: 2,
     guardduty: 2,
+    trivy: 2,
     builtin: 1,
   };
   const merged = new Map<string, ThreatDraft>();
@@ -432,6 +433,7 @@ export function sourceLabel(source: ThreatSource): string {
     wazuh: 'Wazuh',
     falco: 'Falco',
     guardduty: 'GuardDuty',
+    trivy: 'Trivy',
   }[source];
 }
 

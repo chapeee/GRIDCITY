@@ -187,6 +187,8 @@ export interface PackagesDeps {
     getJson<T>(key: string): T | null;
     setJson(key: string, value: unknown, now: number): void;
   };
+  /** Every package list read, for change tracking. */
+  onInstalled?(hostId: string, installed: InstalledPackages, now: number): void;
 }
 
 interface PackageReport {
@@ -215,6 +217,9 @@ export function createPackagesProducer(deps: PackagesDeps): InsightProducer {
           const installed = parsePackages(
             (await runner.exec('sh -s', PACKAGES_SCRIPT, 60_000)).stdout,
           );
+          if (installed && installed.packages.length > 0) {
+            deps.onInstalled?.(host.id, installed, now);
+          }
           if (!installed || installed.packages.length === 0 || !installed.ecosystem) {
             results.push({
               targetId: host.id,

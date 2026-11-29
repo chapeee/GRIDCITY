@@ -82,7 +82,20 @@ import { SampleHistory } from './storage/sample-history';
 import { AppSettingsStore } from './storage/app-settings';
 import { StatusEvents } from './storage/status-events';
 import { registerUpdateRoutes } from './http/update-routes';
+import type { BackupEvent } from '@app/shared';
+import { BackupEngine } from './backup/engine';
+import { registerBackupRoutes } from './backup/routes';
+import { BackupStore } from './backup/store';
+import type { DestinationDeps } from './backup/destinations';
 import { detectInstall, UpdateChecker, updateCheckLockedOff } from './updates/update-check';
+import { ContainerService } from './containers/service';
+import { registerContainerRoutes } from './containers/routes';
+import { EngineRegistry } from './engines/registry';
+import { registerEngineRoutes } from './engines/routes';
+import { createImageScanProducer } from './scans/image-scan-producer';
+import { registerScanRoutes } from './scans/routes';
+import { ChangeStore, ChangeTracker, auditedChanges, mergeChanges } from './changes/tracker';
+import { registerChangeRoutes } from './changes/routes';
 
 /** How often hosts.yaml is checked for changes (polling works on every platform and in Docker). */
 const HOSTS_FILE_POLL_MS = 2000;
@@ -255,6 +268,22 @@ export async function startServer({
   let containers: ReturnType<typeof createContainersProducer> | undefined;
   let costs: ReturnType<typeof createCostsProducer> | undefined;
   let costsStore: ThreatStore | undefined;
+  // Engine registry: which engines each server has and what this SSH user may do with
+  // them (capability discovery, health, last success, circuit breaker). Real data only.
+  let engines: EngineRegistry | null = null;
+  let images: ReturnType<typeof createImageScanProducer> | undefined;
+  // Change tracking: differences between successive readings of each server.
+  let changeTracker: ChangeTracker | null = null;
+  const changeStore = new ChangeStore(db);
+  const changesView = (since: number, until: number, hostId: string | null, limit: number) => ({
+    changes: mergeChanges(
+      changeStore.between(since, until, hostId, limit),
+      auditedChanges(audit.between(since, until)).filter((c) => !hostId || c.hostId === hostId),
+      limit,
+    ),
+    trackingSince: changeTracker?.trackingSince() ?? {},
+    demo: false,
+  });
   const hub = new StateHub({
     provider,
     resources: resourceProvider,
@@ -289,6 +318,13 @@ export async function startServer({
 
   if (env.DATA_MODE === 'real') {
     const threatStore = new ThreatStore(db);
+    changeTracker = new ChangeTracker({
+      hostIds: () => hub.currentProvider.hosts.map((host) => host.id),
+      containers: (hostId) => containers?.snapshot(hostId) ?? null,
+      states: () => hub.currentProvider.currentStates(Date.now()),
+      baselines: threatStore,
+      store: changeStore,
+    });
     backups = backupStore(threatStore);
     costsStore = threatStore;
     const sshRunner = (hostId: string) => {
@@ -300,9 +336,38 @@ export async function startServer({
       const loaded = await loadResourcesFile(paths.resourcesFile);
       return new Map(loaded.ok ? loaded.config.resources.map((entry) => [entry.id, entry]) : []);
     };
+    const registry = new EngineRegistry({
+      hosts: () => hub.currentProvider.hosts,
+      runnerFor: sshRunner,
+      store: threatStore,
+      audit,
+      log: (message) => console.warn(message),
+    });
+    engines = registry;
+    const trivyOf = (hostId: string) =>
+      registry.server(hostId)?.engines.find((e) => e.engineId === 'trivy');
     threatHub = new ThreatHub({
       store: threatStore,
       producers: [
+        // Container image vulnerabilities, where the registry found Trivy (off by default;
+        // switched on in Settings → Engines).
+        (images = createImageScanProducer({
+          hosts: () => hub.currentProvider.hosts,
+          runnerFor: sshRunner,
+          snapshot: (hostId) => containers?.snapshot(hostId) ?? null,
+          canScan: (hostId) => registry.has(hostId, 'image.scan'),
+          viaSudo: (hostId) => registry.viaSudo(hostId, 'trivy'),
+          imageSource: (hostId) =>
+            registry
+              .server(hostId)
+              ?.engines.some((e) => e.engineId === 'docker' && e.status === 'active')
+              ? 'docker'
+              : 'podman',
+          trivyVersion: (hostId) => trivyOf(hostId)?.version ?? null,
+          store: threatStore,
+          enabled: () => threatStore.getJson<boolean>('images:enabled') === true,
+          log: (message) => console.warn(message),
+        })),
         (costs = createCostsProducer({
           enabled: () => threatStore.getJson<boolean>('costs:enabled') === true,
           configs: async () => [...(await loadResourceConfigs()).values()],
@@ -318,6 +383,8 @@ export async function startServer({
           hosts: () => hub.currentProvider.hosts,
           runnerFor: sshRunner,
           cache: threatStore,
+          onInstalled: (hostId, installed, now) =>
+            changeTracker?.observePackages(hostId, installed.packages, now),
         }),
         createBackupProducer({
           load: () => backups?.load() ?? [],
@@ -360,6 +427,76 @@ export async function startServer({
     });
     threatHub.start();
   }
+
+  // Backup & Restore (v1.2): reuses the SSH connections, resources.yaml logins, the vault
+  // and the alert channels. Real data only; demo mode shows an empty Backup Center.
+  const backupListeners = new Set<(event: BackupEvent) => void>();
+  const emitBackup = (event: BackupEvent) => {
+    for (const listener of backupListeners) {
+      try {
+        listener(event);
+      } catch {
+        // a closed browser tab
+      }
+    }
+  };
+  const connectionFor = (hostId: string) => {
+    const fleet = hub.currentProvider;
+    const connection = fleet instanceof RealFleet ? fleet.connectionFor(hostId) : undefined;
+    return connection?.phase === 'connected' ? connection : undefined;
+  };
+  const hostLabel = (hostId: string) =>
+    hub.currentProvider.hosts.find((h) => h.id === hostId)?.name ?? hostId;
+  const backupResources = async () => {
+    const loaded = await loadResourcesFile(paths.resourcesFile);
+    return new Map(loaded.ok ? loaded.config.resources.map((entry) => [entry.id, entry]) : []);
+  };
+  const destinationDeps: DestinationDeps = {
+    context: connectorContext,
+    s3Config: async (id) => {
+      const config = (await backupResources()).get(id);
+      return config?.kind === 's3' ? config : undefined;
+    },
+    connection: connectionFor,
+    hostLabel,
+  };
+  engines?.start();
+  changeTracker?.start();
+
+  // Container operations (start, stop, restart, pause, logs, inspect) over the SSH
+  // connection, each one audited and verified. Real data only.
+  const containerService =
+    env.DATA_MODE === 'real'
+      ? new ContainerService({
+          runnerFor: connectionFor,
+          hostName: (hostId) =>
+            hub.currentProvider.hosts.find((h) => h.id === hostId)?.name ?? null,
+          audit,
+          onChanged: () => void threatHub?.runProducer('containers'),
+        })
+      : null;
+
+  const backupStoreDb = env.DATA_MODE === 'real' ? new BackupStore(db) : null;
+  const backupEngine = backupStoreDb
+    ? new BackupEngine({
+        store: backupStoreDb,
+        vault,
+        audit,
+        notifier: {
+          send: (level, title, body, details) => alerts.notifyBackup(level, title, body, details),
+        },
+        appVersion: packageJson.version,
+        stagingDir: join(paths.dataDir, 'backup-staging'),
+        context: connectorContext,
+        resources: backupResources,
+        connection: connectionFor,
+        hostLabel,
+        hostExists: (hostId) => hub.currentProvider.hosts.some((h) => h.id === hostId),
+        emit: emitBackup,
+        log: (message) => console.warn(message),
+      })
+    : null;
+  if (backupEngine) await backupEngine.start();
 
   let lastResourcesMtime = existsSync(paths.resourcesFile)
     ? statSync(paths.resourcesFile).mtimeMs
@@ -472,6 +609,13 @@ export async function startServer({
     districts: () => hub.currentDistricts,
     runbooks: () => hub.currentRunbooks,
     diagnose: (id) => doctorFor(id),
+    containers: (hostId) => containers?.snapshot(hostId) ?? null,
+    engines: engines ? () => engines.view() : undefined,
+    imageScan: (hostId, imageId) => images?.scan(hostId, imageId) ?? null,
+    changes: env.DATA_MODE === 'real' ? changesView : undefined,
+    containerAction: containerService
+      ? (hostId, container, action, by) => containerService.perform(hostId, container, action, by)
+      : undefined,
   };
   const gate = new ApprovalGate();
   const fleetTools = new FleetTools({ fleet: fleetAccess, gate, audit });
@@ -692,6 +836,47 @@ export async function startServer({
         reload: reloadResources, // the new building appears at once
       });
       registerAlertRoutes(instance, { center: alerts, audit, demoMode: env.DATA_MODE === 'demo' });
+      registerContainerRoutes(instance, { service: containerService });
+      registerChangeRoutes(instance, {
+        changes: env.DATA_MODE === 'real' ? changesView : null,
+      });
+      registerScanRoutes(instance, {
+        scans:
+          images && costsStore
+            ? {
+                scan: (hostId, imageId) => images?.scan(hostId, imageId) ?? null,
+                enabled: () => costsStore?.getJson<boolean>('images:enabled') === true,
+                setEnabled: (enabled) => costsStore?.setJson('images:enabled', enabled, Date.now()),
+                runNow: () => void threatHub?.runProducer('images'),
+              }
+            : null,
+        containers: (hostId) => containers?.snapshot(hostId) ?? null,
+        audit,
+      });
+      registerEngineRoutes(instance, {
+        registry: engines,
+        hosts: () => hub.currentProvider.hosts,
+      });
+      registerBackupRoutes(instance, {
+        engine: backupEngine,
+        store: backupStoreDb,
+        vault,
+        demoMode: env.DATA_MODE === 'demo',
+        context: connectorContext,
+        destinationDeps,
+        resources: backupResources,
+        hosts: () =>
+          hub.currentProvider.hosts.map((h) => ({
+            id: h.id,
+            name: h.name,
+            connected: Boolean(connectionFor(h.id)),
+          })),
+        defaultLocalDir: join(paths.dataDir, 'backup-storage'),
+        subscribe: (listener) => {
+          backupListeners.add(listener);
+          return () => backupListeners.delete(listener);
+        },
+      });
       registerThreatRoutes(instance, {
         hub: threatHub,
         backups,
@@ -731,6 +916,7 @@ export async function startServer({
             statuses: statusEvents?.between(since, until) ?? [],
             findings: threatHub?.between(since, until) ?? [],
             audit: audit.between(since, until),
+            changes: changeStore.between(since, until, targetId, 1000),
           }),
         fixes: threatHub
           ? {
@@ -907,6 +1093,9 @@ export async function startServer({
       unwatchFile(paths.runbooksFile);
       agentHub.close();
       threatHub?.stop();
+      engines?.stop();
+      changeTracker?.stop();
+      backupEngine?.stop();
       await exploreHub.close();
       hub.stop();
       await app.close();

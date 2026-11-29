@@ -48,7 +48,11 @@ export type AuditKind =
   | 'threat_acknowledged'
   | 'threat_fixed'
   // Log searches across servers (the query, never the results).
-  | 'logs_searched';
+  | 'logs_searched'
+  // Container actions (start, stop, restart, pause, unpause) and their verified outcome.
+  | 'container_action'
+  // An engine on a server changed state (Docker became unreachable, Trivy was installed…).
+  | 'engine_changed';
 
 export interface AuditEntry {
   id: number;
