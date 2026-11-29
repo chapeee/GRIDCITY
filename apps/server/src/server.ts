@@ -349,8 +349,8 @@ export async function startServer({
     threatHub = new ThreatHub({
       store: threatStore,
       producers: [
-        // Container image vulnerabilities, where the registry found Trivy (on by default;
-        // switched in the Engines panel).
+        // Container image vulnerabilities, where the registry found Trivy (off by default;
+        // switched on in Settings → Engines).
         (images = createImageScanProducer({
           hosts: () => hub.currentProvider.hosts,
           runnerFor: sshRunner,
@@ -365,7 +365,7 @@ export async function startServer({
               : 'podman',
           trivyVersion: (hostId) => trivyOf(hostId)?.version ?? null,
           store: threatStore,
-          enabled: () => threatStore.getJson<boolean>('images:enabled') !== false,
+          enabled: () => threatStore.getJson<boolean>('images:enabled') === true,
           log: (message) => console.warn(message),
         })),
         (costs = createCostsProducer({
@@ -845,7 +845,7 @@ export async function startServer({
           images && costsStore
             ? {
                 scan: (hostId, imageId) => images?.scan(hostId, imageId) ?? null,
-                enabled: () => costsStore?.getJson<boolean>('images:enabled') !== false,
+                enabled: () => costsStore?.getJson<boolean>('images:enabled') === true,
                 setEnabled: (enabled) => costsStore?.setJson('images:enabled', enabled, Date.now()),
                 runNow: () => void threatHub?.runProducer('images'),
               }

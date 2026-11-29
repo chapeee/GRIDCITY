@@ -30,7 +30,7 @@ export interface ImageScanDeps {
   /** Trivy's version there, for the record. */
   trivyVersion(hostId: string): string | null;
   store: ScanStore;
-  /** Off in the Engines panel: nothing new is scanned, findings stay as they were. */
+  /** Off by default (Settings → Engines): nothing new is scanned, findings stay as they were. */
   enabled(): boolean;
   /** Images scanned per server per round (default 2): one at a time, never all at once. */
   perRound?: number;
