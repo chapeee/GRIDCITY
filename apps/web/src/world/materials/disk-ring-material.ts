@@ -1,5 +1,6 @@
 import { Color, ShaderMaterial, UniformsLib, UniformsUtils } from 'three';
-import { accents, neutrals } from '../../design/tokens';
+import { scenePalette } from '../../design/appearance';
+import { accents } from '../../design/tokens';
 
 /**
  * Segmented ring at each tower's base: one arc per disk (max 4), each arc
@@ -111,7 +112,7 @@ export function createDiskRingMaterial(): ShaderMaterial {
       {
         uGlowScale: { value: 1 },
         uDegradedColor: { value: new Color(accents.degraded) },
-        uTrackColor: { value: new Color(neutrals.grid) },
+        uTrackColor: { value: new Color(scenePalette.grid) },
       },
     ]),
   });

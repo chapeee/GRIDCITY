@@ -1,4 +1,5 @@
 import { Color, ShaderMaterial, UniformsLib, UniformsUtils } from 'three';
+import { scenePalette } from '../../design/appearance';
 import { cityGeometry, glow, neutrals } from '../../design/tokens';
 import { shapeShaderParams } from '../building-geometry';
 import type { BuildingShape } from '../city-layout';
@@ -188,7 +189,7 @@ export function createTowerMaterial(shape: BuildingShape = 'tower'): ShaderMater
       {
         uTime: { value: 0 },
         uGlowScale: { value: 1 },
-        uBodyColor: { value: new Color(neutrals.grid).multiplyScalar(0.55) },
+        uBodyColor: { value: new Color(scenePalette.grid).multiplyScalar(0.55) },
         uUnlitBandColor: { value: new Color(neutrals.muted).multiplyScalar(glow.memoryBandUnlit) },
         uTowerSize: { value: [...params.size] },
         uEdgeWidth: { value: cityGeometry.towerEdgeWidth },

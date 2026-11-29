@@ -1,8 +1,8 @@
 import type { EngineManifest, EngineRecord, EnginesView, ServerEngines } from '@app/shared';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
-import { imagesApi } from '../data/containers-api';
 import { enginesApi } from '../data/engines-api';
+import { canSolve, solveRequest, solveTitle } from './engine-solve';
 import { formatDurationShort } from './format';
 import { useNow } from './use-now';
 import { useUiStore } from './ui-store';
@@ -45,7 +45,7 @@ function EnginesView() {
   const [view, setView] = useState<EnginesView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  const [showMissing, setShowMissing] = useState(false);
+  const showMissing = useUiStore((store) => store.showMissingEngines);
   const [manifest, setManifest] = useState<string | null>(null);
 
   useEffect(() => {
@@ -101,16 +101,17 @@ function EnginesView() {
           can use.
         </p>
       )}
-      {view && !view.demo && <ImageScanSwitch />}
       {view && !view.demo && (
-        <label className="alerts-check">
-          <input
-            type="checkbox"
-            checked={showMissing}
-            onChange={(event) => setShowMissing(event.target.checked)}
-          />
-          <span>Show engines that are not installed</span>
-        </label>
+        <p className="settings-help">
+          Image scanning, and whether engines that are not installed are listed:{' '}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => useUiStore.getState().setSettingsOpen(true)}
+          >
+            Settings → Engines
+          </button>
+        </p>
       )}
       {view?.servers.map((server) => (
         <ServerBlock
@@ -139,47 +140,6 @@ function EnginesView() {
         ))}
       </p>
       {shown && <ManifestView manifest={shown} />}
-    </>
-  );
-}
-
-/** Trivy scans images of running containers where it is installed; this switches it off and on. */
-function ImageScanSwitch() {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    imagesApi
-      .settings()
-      .then((s) => !cancelled && setEnabled(s.enabled))
-      .catch((reason: Error) => !cancelled && setError(reason.message));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  const change = async (next: boolean) => {
-    setError(null);
-    try {
-      setEnabled((await imagesApi.setEnabled(next)).enabled);
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
-  };
-  if (enabled === null) return error ? <p className="audit-error">{error}</p> : null;
-  return (
-    <>
-      <label className="alerts-check">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(event) => void change(event.target.checked)}
-        />
-        <span>
-          Scan container images for vulnerabilities with Trivy, where it is installed (a couple of
-          images per server every 15 minutes, lowest CPU priority, images never leave the server)
-        </span>
-      </label>
-      {error && <p className="audit-error">{error}</p>}
     </>
   );
 }
@@ -260,6 +220,23 @@ function ServerBlock({
                         last worked {formatDurationShort(now - engine.lastSuccessAt)} ago
                       </small>
                     )}
+                </td>
+                <td className="engines-solve">
+                  {canSolve(engine, catalog.get(engine.engineId)) && (
+                    <button
+                      type="button"
+                      title="Hand this to an AI agent: it looks first, explains the fix, and every command waits for your approval"
+                      onClick={() => {
+                        const manifest = catalog.get(engine.engineId);
+                        useUiStore.getState().askAgent({
+                          title: solveTitle(server, engine, manifest?.name ?? engine.engineId),
+                          text: solveRequest(server, engine, manifest),
+                        });
+                      }}
+                    >
+                      {engine.status === 'missing' ? 'Install with AI' : 'Solve now'}
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}

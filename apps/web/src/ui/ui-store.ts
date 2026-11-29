@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { readStoredJson, writeStoredJson } from './browser-storage';
 
 const LITE_MODE_KEY = 'preferences:lite-mode';
+const SHOW_MISSING_ENGINES_KEY = 'preferences:show-missing-engines';
 const INTRO_SEEN_KEY = 'preferences:intro-seen';
 const NOTIFICATIONS_KEY = 'preferences:desktop-notifications';
 
@@ -26,6 +27,9 @@ interface UiStore {
   paletteOpen: boolean;
   /** Lite mode: no post-processing, no particles. Remembered per browser. */
   liteMode: boolean;
+  /** Engines panel: also list engines that are not installed (Settings → Engines). */
+  showMissingEngines: boolean;
+  setShowMissingEngines(show: boolean): void;
   perfOverlayVisible: boolean;
   tuningPanelVisible: boolean;
   /** Set once the slow-frame suggestion was shown, so it never nags twice. */
@@ -111,6 +115,11 @@ interface UiStore {
   setAuditLogOpen(open: boolean): void;
   setAddHostOpen(open: boolean): void;
   setAgentPanelOpen(open: boolean): void;
+  /** A request for the AI agent from a "Solve now" button, waiting until an agent is ready. */
+  agentRequest: { title: string; text: string } | null;
+  /** Opens the agent panel with a request; it is sent as soon as an agent is ready. */
+  askAgent(request: { title: string; text: string }): void;
+  clearAgentRequest(): void;
   openHistory(target: string | null | undefined): void;
   setSettingsOpen(open: boolean): void;
   /** Opens Security for one building (targetId) or for the whole city (null, the default). */
@@ -174,6 +183,11 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   focusedHostId: null,
   paletteOpen: false,
   liteMode: readStoredJson(LITE_MODE_KEY, false),
+  showMissingEngines: readStoredJson(SHOW_MISSING_ENGINES_KEY, false),
+  setShowMissingEngines: (show) => {
+    writeStoredJson(SHOW_MISSING_ENGINES_KEY, show);
+    set({ showMissingEngines: show });
+  },
   perfOverlayVisible: import.meta.env.DEV,
   tuningPanelVisible: false,
   liteSuggestionShown: false,
@@ -250,6 +264,9 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set(open ? { ...SIDE_PANELS_CLOSED, auditLogOpen: true } : { auditLogOpen: false }),
   setAddHostOpen: (open) => set({ addHostOpen: open, paletteOpen: false }),
   setAgentPanelOpen: (open) => set({ agentPanelOpen: open, paletteOpen: false }),
+  agentRequest: null,
+  askAgent: (request) => set({ agentRequest: request, agentPanelOpen: true, paletteOpen: false }),
+  clearAgentRequest: () => set({ agentRequest: null }),
   openHistory: (target) =>
     set(
       target === undefined

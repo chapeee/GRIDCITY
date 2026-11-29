@@ -1,4 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit';
+import { scenePalette } from '../design/appearance';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -67,10 +68,10 @@ export function TerminalView() {
       cursorBlink: true,
       scrollback: 5000,
       theme: {
-        background: neutrals.base,
+        background: scenePalette.base,
         foreground: neutrals.text,
         cursor: accents.online,
-        cursorAccent: neutrals.base,
+        cursorAccent: scenePalette.base,
         selectionBackground: 'rgba(143, 227, 255, 0.25)',
         cyan: accents.online,
         brightCyan: neutrals.textBright,

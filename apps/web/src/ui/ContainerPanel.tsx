@@ -377,7 +377,16 @@ function VulnerabilitiesView({
         </p>
       )}
       {data && !data.enabled && (
-        <p className="settings-help">Image scanning is switched off (Engines panel).</p>
+        <p className="settings-help">
+          Image scanning is off.{' '}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => useUiStore.getState().setSettingsOpen(true)}
+          >
+            Turn it on in Settings → Engines
+          </button>
+        </p>
       )}
       {data && canScan && data.enabled && !scan && (
         <p className="settings-help">

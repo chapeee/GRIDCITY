@@ -1,4 +1,5 @@
 import { useFrame } from '@react-three/fiber';
+import { isLight, scenePalette, useAppearance } from '../design/appearance';
 import { Bloom, ChromaticAberration, EffectComposer, Vignette } from '@react-three/postprocessing';
 import type { ChromaticAberrationEffect } from 'postprocessing';
 import { useRef, useState } from 'react';
@@ -19,6 +20,9 @@ const MAX_ABERRATION = new Vector2(0.012, 0.006);
  * the jack-in transition. Not mounted at all in lite mode.
  */
 export function PostEffects({ bloomIntensity, bloomThreshold }: PostEffectsProps) {
+  // On a light theme the background itself is bright: only real light (edges, rings) may bloom.
+  useAppearance((store) => store.version);
+  const light = isLight(scenePalette);
   const aberrationRef = useRef<ChromaticAberrationEffect>(null);
   // One stable vector, mutated each frame (never re-created on render).
   const [offset] = useState(() => new Vector2(0, 0));
@@ -32,8 +36,8 @@ export function PostEffects({ bloomIntensity, bloomThreshold }: PostEffectsProps
     <EffectComposer multisampling={4} enableNormalPass={false}>
       <Bloom
         mipmapBlur
-        intensity={bloomIntensity}
-        luminanceThreshold={bloomThreshold}
+        intensity={light ? bloomIntensity * 0.5 : bloomIntensity}
+        luminanceThreshold={light ? Math.max(bloomThreshold, 1) : bloomThreshold}
         luminanceSmoothing={postProcessing.bloomSmoothing}
       />
       <ChromaticAberration
@@ -42,7 +46,11 @@ export function PostEffects({ bloomIntensity, bloomThreshold }: PostEffectsProps
         radialModulation={false}
         modulationOffset={0}
       />
-      <Vignette eskil={false} offset={0.25} darkness={postProcessing.vignetteDarkness} />
+      <Vignette
+        eskil={false}
+        offset={0.25}
+        darkness={light ? postProcessing.vignetteDarkness * 0.3 : postProcessing.vignetteDarkness}
+      />
     </EffectComposer>
   );
 }

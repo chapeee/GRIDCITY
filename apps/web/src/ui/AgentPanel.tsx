@@ -247,6 +247,14 @@ function AgentPanelBody() {
   const agents = state?.agents ?? [];
   const selected = chosen || session?.agentId || agents.find((a) => a.available)?.id || '';
   const selectedAgent = agents.find((agent) => agent.id === selected);
+  const request = useUiStore((store) => store.agentRequest);
+
+  // A "Solve now" request goes out as soon as an agent is ready (at once when one already is).
+  useEffect(() => {
+    if (!request || phase !== 'ready') return;
+    send({ type: 'prompt', text: request.text });
+    useUiStore.getState().clearAgentRequest();
+  }, [request, phase, send]);
 
   return (
     <>
@@ -317,6 +325,15 @@ function AgentPanelBody() {
         </div>
       )}
 
+      {request && phase !== 'ready' && (
+        <PendingRequest
+          request={request}
+          phase={phase}
+          connected={connected}
+          anyAgent={agents.some((a) => a.available)}
+        />
+      )}
+
       <Conversation entries={session?.entries ?? []} working={phase === 'working'} />
       <PromptBox
         ready={phase === 'ready'}
@@ -344,6 +361,62 @@ function AgentPanelBody() {
 
       <ClaudeCodeSetup />
     </>
+  );
+}
+
+/**
+ * A request from a "Solve now" button that no agent can take yet: says what
+ * to do next (start one, sign in, wait, or use your own AI app over MCP).
+ */
+function PendingRequest({
+  request,
+  phase,
+  connected,
+  anyAgent,
+}: {
+  request: { title: string; text: string };
+  phase: string;
+  connected: boolean;
+  anyAgent: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const next = !connected
+    ? 'Connecting to GRIDCITY…'
+    : phase === 'starting'
+      ? 'Starting the agent. The request goes out as soon as it is ready.'
+      : phase === 'signin'
+        ? 'Sign in above; the request is sent right after.'
+        : phase === 'working'
+          ? 'The agent is busy; this is sent when it finishes.'
+          : anyAgent
+            ? 'Press Start above: the request is sent as soon as the agent is ready.'
+            : 'No AI agent is set up on this machine. Connect your own AI app (Claude Code, or any MCP app) with the steps below, then paste this request there.';
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(request.text);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <div className="agent-request" role="status">
+      <p className="agent-request-title">
+        <span>Waiting to send</span> {request.title}
+      </p>
+      <p>{next}</p>
+      <p className="agent-note">
+        It looks first, explains the fix, and every command waits for your approval.
+      </p>
+      <div className="agent-request-actions">
+        <button type="button" onClick={() => void copy()}>
+          {copied ? 'Copied' : 'Copy for another AI app'}
+        </button>
+        <button type="button" onClick={() => useUiStore.getState().clearAgentRequest()}>
+          Discard
+        </button>
+      </div>
+    </div>
   );
 }
 

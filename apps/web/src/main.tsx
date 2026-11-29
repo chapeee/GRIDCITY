@@ -6,10 +6,13 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { establishSession } from './data/server-api';
 import { installStaticDemoApi } from './data/static-demo-api';
+import { applyAppearance, useAppearance } from './design/appearance';
 import { applyDesignTokensToCss } from './design/css-variables';
 import './styles.css';
 
 applyDesignTokensToCss();
+// The viewer's theme, font and colours (Settings → Appearance) on top of the defaults.
+applyAppearance(useAppearance.getState());
 if (__STATIC_DEMO__) installStaticDemoApi();
 
 const rootElement = document.getElementById('root');

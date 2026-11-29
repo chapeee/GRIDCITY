@@ -1,6 +1,7 @@
 import { Canvas, useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { atmosphere, camera as cameraTokens, neutrals } from '../design/tokens';
+import { scenePalette, useAppearance } from '../design/appearance';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { atmosphere, camera as cameraTokens } from '../design/tokens';
 import { useUiStore } from '../ui/ui-store';
 import { CameraRig } from './CameraRig';
 import { CityFloor } from './CityFloor';
@@ -61,6 +62,8 @@ export function WorldScene({ model }: WorldSceneProps) {
   // The terminal covers the whole screen: stop rendering the city meanwhile.
   const terminalOpen = useUiStore((store) => store.terminal?.phase === 'open');
   const tuning = useWorldTuning();
+  // A new theme rebuilds the coloured parts of the city; the camera keeps its place.
+  const paletteVersion = useAppearance((store) => store.version);
   const [freezeTracker] = useState(() => new FreezeTracker());
   const { layout, visuals, links } = model;
   const activity = useAgentStore((store) => store.state?.activity);
@@ -79,50 +82,56 @@ export function WorldScene({ model }: WorldSceneProps) {
       camera={{ fov: cameraTokens.fieldOfView, near: 0.5, far: 900, position: [0, 80, 110] }}
       onCreated={({ gl }) => watchContextLoss(gl.domElement)}
     >
-      <color attach="background" args={[neutrals.base]} />
-      <fog attach="fog" args={[atmosphere.fogColor, atmosphere.fogNear, atmosphere.fogFar]} />
+      <Fragment key={paletteVersion}>
+        <color attach="background" args={[scenePalette.base]} />
+        <fog attach="fog" args={[scenePalette.void, atmosphere.fogNear, atmosphere.fogFar]} />
 
-      <CityAtmosphere stars={!liteMode} />
-      <CityFloor districts={layout.districts} tones={model.districtTones} reflections={!liteMode} />
-      <TroubleBeacons towers={layout.towers} statuses={model.statuses} visuals={visuals} />
-      <AttackRings towers={layout.towers} severities={attackSeverities} animate={!liteMode} />
-      {BUILDING_SHAPES.map((shape) => (
-        <TowerField
-          key={shape}
-          shape={shape}
-          towers={layout.towers}
-          visuals={visuals}
-          freezeTracker={freezeTracker}
-          glowScale={tuning.glowScale}
-          onSelect={focusHost}
+        <CityAtmosphere stars={!liteMode} />
+        <CityFloor
+          districts={layout.districts}
+          tones={model.districtTones}
+          reflections={!liteMode}
         />
-      ))}
-      <ResourceCages towers={layout.towers} />
-      <TopologyLinks
-        links={links}
-        towers={layout.towers}
-        focusedId={focusedHostId}
-        animate={!liteMode}
-      />
-      <DiskRings towers={layout.towers} visuals={visuals} glowScale={tuning.glowScale} />
-      <BuildingHighlight towers={layout.towers} />
-      <FocusMarker tower={layout.towers.find((tower) => tower.hostId === focusedHostId)} />
-      {!liteMode && (
-        <NetworkParticles
+        <TroubleBeacons towers={layout.towers} statuses={model.statuses} visuals={visuals} />
+        <AttackRings towers={layout.towers} severities={attackSeverities} animate={!liteMode} />
+        {BUILDING_SHAPES.map((shape) => (
+          <TowerField
+            key={shape}
+            shape={shape}
+            towers={layout.towers}
+            visuals={visuals}
+            freezeTracker={freezeTracker}
+            glowScale={tuning.glowScale}
+            onSelect={focusHost}
+          />
+        ))}
+        <ResourceCages towers={layout.towers} />
+        <TopologyLinks
+          links={links}
           towers={layout.towers}
-          visuals={visuals}
-          freezeTracker={freezeTracker}
-          glowScale={tuning.glowScale}
+          focusedId={focusedHostId}
+          animate={!liteMode}
         />
-      )}
-      <WorldLabels
-        agentBusy={agentBusy}
-        towers={layout.towers}
-        districts={layout.districts}
-        visuals={visuals}
-        focusedHostId={focusedHostId}
-        onSelectDistrict={focusDistrict}
-      />
+        <DiskRings towers={layout.towers} visuals={visuals} glowScale={tuning.glowScale} />
+        <BuildingHighlight towers={layout.towers} />
+        <FocusMarker tower={layout.towers.find((tower) => tower.hostId === focusedHostId)} />
+        {!liteMode && (
+          <NetworkParticles
+            towers={layout.towers}
+            visuals={visuals}
+            freezeTracker={freezeTracker}
+            glowScale={tuning.glowScale}
+          />
+        )}
+        <WorldLabels
+          agentBusy={agentBusy}
+          towers={layout.towers}
+          districts={layout.districts}
+          visuals={visuals}
+          focusedHostId={focusedHostId}
+          onSelectDistrict={focusDistrict}
+        />
+      </Fragment>
 
       <CameraRig layout={layout} focusedHostId={focusedHostId} />
       {!liteMode && (

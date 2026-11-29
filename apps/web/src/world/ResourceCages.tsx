@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
+import { scenePalette } from '../design/appearance';
 import { BoxGeometry, BufferGeometry, EdgesGeometry, Float32BufferAttribute } from 'three';
-import { neutrals, resourceGeometry } from '../design/tokens';
+import { resourceGeometry } from '../design/tokens';
 import type { TowerPlacement } from './city-layout';
 
 const { cageWidth, cageHeight } = resourceGeometry.cagedDrum;
@@ -37,7 +38,7 @@ export function ResourceCages({ towers }: { towers: readonly TowerPlacement[] })
   if (caged.length === 0) return null;
   return (
     <lineSegments geometry={geometry} raycast={() => null}>
-      <lineBasicMaterial color={neutrals.gridSection} transparent opacity={0.9} />
+      <lineBasicMaterial color={scenePalette.gridSection} transparent opacity={0.9} />
     </lineSegments>
   );
 }

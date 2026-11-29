@@ -6,6 +6,8 @@
 
 :root {
   --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  /* The UI font; Settings → Appearance changes it. */
+  --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
   --panel-radius: 2px;
   --panel-border: 1px solid var(--color-line);
   color-scheme: dark;
@@ -27,8 +29,9 @@ body,
 body {
   background: var(--color-base);
   color: var(--color-text);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -1582,6 +1585,41 @@ button:disabled {
   font-size: 12px;
 }
 
+.agent-request {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--color-online);
+}
+
+.agent-request p {
+  margin: 0;
+}
+
+.agent-request-title span {
+  margin-right: 6px;
+  color: var(--color-online);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.agent-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.engines-table .hud-link {
+  text-align: left;
+}
+
+.engines-solve {
+  text-align: right;
+  white-space: nowrap;
+}
+
 .agent-signin {
   display: flex;
   flex-wrap: wrap;
@@ -1877,7 +1915,7 @@ button:disabled {
   color: var(--color-text);
   background: var(--color-base);
   border: var(--panel-border);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
 }
 
 .edit-host-dialog .settings-field {
@@ -1990,7 +2028,7 @@ button:disabled {
   color: var(--color-text);
   background: var(--color-base);
   border: var(--panel-border);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
 }
 
 .connect-resource code {
@@ -2985,7 +3023,7 @@ button:disabled {
   padding: 1px 6px;
   color: var(--color-online);
   border: 1px solid var(--color-line);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 10px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -3098,7 +3136,7 @@ button:disabled {
   color: var(--color-text);
   background: var(--color-base);
   border: var(--panel-border);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 12px;
 }
 
@@ -3272,7 +3310,7 @@ button:disabled {
   gap: 10px;
   align-items: center;
   padding: 4px 10px;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 11px;
   color: var(--color-text);
   background: var(--color-surface);
@@ -3392,7 +3430,7 @@ button:disabled {
 .security-chip {
   display: inline-block;
   padding: 1px 6px;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 10px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -3507,7 +3545,7 @@ button:disabled {
 
 .security-facts dd {
   margin: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
 }
 
 .security-advice span {
@@ -3737,7 +3775,7 @@ button:disabled {
 }
 
 .upcoming-when {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 11px;
 }
 
@@ -3892,7 +3930,7 @@ button:disabled {
 
 .incident-row time {
   color: var(--color-muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 11px;
 }
 
@@ -3948,7 +3986,7 @@ button:disabled {
   color: var(--color-text-bright);
   background: var(--color-base);
   border: 1px solid var(--color-online);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 13px;
 }
 
@@ -4040,7 +4078,7 @@ button:disabled {
 
 .costs-totals strong {
   color: var(--color-text-bright);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 18px;
 }
 
@@ -4089,7 +4127,7 @@ button:disabled {
 }
 
 .costs-services strong {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
 }
 
 /* ---------- Container panel ---------- */
@@ -4257,6 +4295,7 @@ button:disabled {
 
 .engines-table td {
   padding: 4px 8px 4px 0;
+  text-align: left;
   vertical-align: top;
   border-bottom: var(--panel-border);
 }
@@ -4429,6 +4468,100 @@ button:disabled {
   color: var(--color-text);
   background: var(--color-base);
   border: var(--panel-border);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 12px;
+}
+
+/* Settings → Appearance */
+.appearance-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.appearance-label {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.appearance-themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.appearance-theme {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  font-size: 12px;
+}
+
+.appearance-theme[aria-pressed='true'],
+.appearance-swatch[aria-pressed='true'],
+.appearance-swatch[data-selected] {
+  border-color: var(--color-online);
+  box-shadow: 0 0 0 1px var(--color-online);
+}
+
+.appearance-preview {
+  position: relative;
+  display: block;
+  width: 64px;
+  height: 36px;
+  border: 1px solid;
+  border-radius: var(--panel-radius);
+}
+
+.appearance-preview-dot {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 6px;
+  height: 14px;
+  background: var(--color-online);
+  box-shadow: 0 0 6px var(--color-online);
+}
+
+.appearance-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.appearance-swatch {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--color-muted);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.appearance-swatch-custom {
+  background: conic-gradient(#ff5f5f, #ffd25f, #5fff8f, #5fd7ff, #8f5fff, #ff5fd2, #ff5f5f);
+}
+
+.appearance-swatch-custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.appearance-swatch-custom:focus-within {
+  border-color: var(--color-online);
+}
+
+@media (max-width: 520px) {
+  .appearance-row {
+    grid-template-columns: 1fr;
+  }
 }

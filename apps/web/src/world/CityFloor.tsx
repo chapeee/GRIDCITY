@@ -1,4 +1,5 @@
 import { Grid, MeshReflectorMaterial } from '@react-three/drei';
+import { scenePalette } from '../design/appearance';
 import { useMemo } from 'react';
 import { Color, MeshBasicMaterial } from 'three';
 import { accents, cityGeometry, neutrals } from '../design/tokens';
@@ -38,7 +39,7 @@ export function CityFloor({ districts, tones, reflections }: CityFloorProps) {
   const plateMaterial = useMemo(
     () =>
       new MeshBasicMaterial({
-        color: new Color(neutrals.surface).multiplyScalar(0.9),
+        color: new Color(scenePalette.surface).multiplyScalar(0.9),
         transparent: true,
         opacity: 0.82,
         fog: true,
@@ -81,7 +82,10 @@ export function CityFloor({ districts, tones, reflections }: CityFloorProps) {
             roughness={1}
             metalness={0.6}
             mirror={0}
-            color={neutrals.base}
+            color={scenePalette.base}
+            // The scene has no lights: without this the floor is black whatever the theme.
+            emissive={scenePalette.base}
+            emissiveIntensity={1}
           />
         </mesh>
       )}
@@ -90,10 +94,10 @@ export function CityFloor({ districts, tones, reflections }: CityFloorProps) {
         position={[0, 0, 0]}
         cellSize={cityGeometry.slotSpacing / 4}
         cellThickness={0.5}
-        cellColor={neutrals.grid}
+        cellColor={scenePalette.grid}
         sectionSize={cityGeometry.slotSpacing}
         sectionThickness={0.9}
-        sectionColor={neutrals.gridSection}
+        sectionColor={scenePalette.gridSection}
         fadeDistance={420}
         fadeStrength={1.6}
         raycast={() => null}

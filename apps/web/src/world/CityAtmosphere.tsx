@@ -1,4 +1,5 @@
 import { useFrame } from '@react-three/fiber';
+import { scenePalette } from '../design/appearance';
 import { useMemo, useRef } from 'react';
 import {
   AdditiveBlending,
@@ -9,7 +10,7 @@ import {
   Group,
   ShaderMaterial,
 } from 'three';
-import { accents, atmosphere, neutrals } from '../design/tokens';
+import { accents, neutrals } from '../design/tokens';
 
 /**
  * The space the city floats in: a dome that glows faintly cyan at the
@@ -86,8 +87,8 @@ export function CityAtmosphere({ stars = true }: { stars?: boolean }) {
         depthWrite: false,
         fog: false,
         uniforms: {
-          uVoid: { value: new Color(atmosphere.fogColor) },
-          uHorizon: { value: new Color(neutrals.grid).multiplyScalar(0.9) },
+          uVoid: { value: new Color(scenePalette.void) },
+          uHorizon: { value: new Color(scenePalette.grid).multiplyScalar(0.9) },
           uGlow: { value: new Color(accents.online) },
         },
       }),
