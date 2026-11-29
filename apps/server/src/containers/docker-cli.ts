@@ -264,13 +264,12 @@ export class DockerCliAdapter implements ContainerAdapter {
     const start = this.now();
     let deadline = start + (this.options.verifyMs ?? 20_000);
     const healthDeadline = start + (this.options.healthVerifyMs ?? 60_000);
-    let last: { state: string; health: string | null; startedAt: string } | null = before;
     let settledOnce = false;
     for (;;) {
       await this.sleep(settledOnce ? (this.options.settleMs ?? 3000) : 1000);
       const seen = await this.state(prefix, container);
       // Health only matters for a container that should be running.
-      last = seen && expected !== 'running' ? { ...seen, health: null } : seen;
+      const last = seen && expected !== 'running' ? { ...seen, health: null } : seen;
       if (!last) {
         return {
           verified: false,
