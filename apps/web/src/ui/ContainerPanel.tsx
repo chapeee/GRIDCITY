@@ -1,6 +1,8 @@
 import {
   actionsFor,
   DISRUPTIVE_CONTAINER_ACTIONS,
+  hasCapability,
+  type ServerEngines,
   type ContainerAction,
   type ContainerActionResult,
   type ContainerDetails,
@@ -9,6 +11,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { containersApi } from '../data/containers-api';
+import { enginesApi } from '../data/engines-api';
 import { useFleetStore } from '../data/fleet-store';
 import { useServerLink } from '../data/server-link';
 import { useUiStore } from './ui-store';
@@ -61,6 +64,20 @@ function ContainerView({ hostId, name }: { hostId: string; name: string }) {
   const [result, setResult] = useState<ContainerActionResult | null>(null);
 
   const [version, setVersion] = useState(0);
+  const [engines, setEngines] = useState<ServerEngines | null>(null);
+  useEffect(() => {
+    if (!live) return;
+    let cancelled = false;
+    enginesApi
+      .load()
+      .then(
+        (view) => !cancelled && setEngines(view.servers.find((s) => s.hostId === hostId) ?? null),
+      )
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [hostId, live]);
   useEffect(() => {
     if (!live) return;
     let cancelled = false;
@@ -93,7 +110,9 @@ function ContainerView({ hostId, name }: { hostId: string; name: string }) {
   };
 
   const close = () => useUiStore.getState().openContainer(null);
-  const actions = details ? actionsFor(details.state) : [];
+  // Capability-based: no buttons where the registry found this user may not change containers.
+  const writable = !engines?.checkedAt || hasCapability(engines, 'container.write');
+  const actions = details && writable ? actionsFor(details.state) : [];
 
   return (
     <>
@@ -124,6 +143,11 @@ function ContainerView({ hostId, name }: { hostId: string; name: string }) {
                   ` · compose ${details.compose.project}/${details.compose.service}`}
                 {details.restartCount > 0 && ` · ${details.restartCount} restarts`}
               </span>
+            </p>
+          )}
+          {!writable && (
+            <p className="settings-help is-warning">
+              Read-only here: this SSH user may not change containers on this server (see Engines).
             </p>
           )}
           <div className="container-actions" role="group" aria-label="Actions">

@@ -244,6 +244,22 @@ export function buildMcpServer(options: McpEndpointOptions, client: string): Mcp
   );
 
   server.registerTool(
+    'list_engines',
+    {
+      title: 'What each server can do',
+      description:
+        'The engine registry: Docker, Podman, Kubernetes, Trivy, CrowdSec, Fail2ban, journald, systemd and restic per server, ' +
+        'with version, status (active, denied, degraded, error) and the capabilities the SSH user really has. ' +
+        'Check it before suggesting something a server cannot do; "note" says how to fix a denied engine.',
+      inputSchema: z.object({
+        server: z.string().optional().describe('Server id or name; omit for every server.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (input) => json(options.tools.listEngines(input.server)),
+  );
+
+  server.registerTool(
     'list_containers',
     {
       title: 'Containers on the servers',

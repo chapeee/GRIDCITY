@@ -4230,3 +4230,101 @@ button:disabled {
   color: var(--color-online);
   text-decoration: underline;
 }
+
+/* ---------- Engines panel ---------- */
+
+.engines-panel {
+  border-top-color: var(--color-online);
+}
+
+.engines-server {
+  margin-top: 12px;
+}
+
+.engines-server h3 {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.engines-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.engines-table td {
+  padding: 4px 8px 4px 0;
+  vertical-align: top;
+  border-bottom: var(--panel-border);
+}
+
+.engines-table tr.is-missing {
+  color: var(--color-muted);
+}
+
+.engines-version {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.engine-status {
+  padding: 0 6px;
+  border: var(--panel-border);
+  font-size: 10px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.engine-status.is-active {
+  color: var(--color-online);
+  border-color: var(--color-online);
+}
+
+.engine-status.is-degraded,
+.engine-status.is-denied {
+  color: var(--color-degraded);
+  border-color: var(--color-degraded);
+}
+
+.engine-status.is-error {
+  color: var(--color-alert);
+  border-color: var(--color-alert);
+}
+
+.engine-cap {
+  display: inline-block;
+  margin: 0 4px 2px 0;
+  padding: 0 5px;
+  color: var(--color-text-bright);
+  border: var(--panel-border);
+  font-size: 10px;
+}
+
+.engine-note {
+  display: block;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.engines-catalog-title {
+  margin: 16px 0 6px;
+  font-size: 12px;
+}
+
+.engines-catalog {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.engines-catalog button[aria-pressed='true'] {
+  color: var(--color-base);
+  background: var(--color-online);
+}
+
+.engines-manifest {
+  margin-top: 8px;
+}

@@ -134,6 +134,7 @@ describe('MCP endpoint', () => {
       'get_topology',
       'incident_report',
       'list_containers',
+      'list_engines',
       'list_resources',
       'list_runbooks',
       'list_servers',

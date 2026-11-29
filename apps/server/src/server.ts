@@ -90,6 +90,8 @@ import type { DestinationDeps } from './backup/destinations';
 import { detectInstall, UpdateChecker, updateCheckLockedOff } from './updates/update-check';
 import { ContainerService } from './containers/service';
 import { registerContainerRoutes } from './containers/routes';
+import { EngineRegistry } from './engines/registry';
+import { registerEngineRoutes } from './engines/routes';
 
 /** How often hosts.yaml is checked for changes (polling works on every platform and in Docker). */
 const HOSTS_FILE_POLL_MS = 2000;
@@ -400,6 +402,20 @@ export async function startServer({
     connection: connectionFor,
     hostLabel,
   };
+  // Engine registry: which engines each server has and what this SSH user may do with
+  // them (capability discovery, health, last success, circuit breaker). Real data only.
+  const engines =
+    env.DATA_MODE === 'real'
+      ? new EngineRegistry({
+          hosts: () => hub.currentProvider.hosts,
+          runnerFor: connectionFor,
+          store: costsStore,
+          audit,
+          log: (message) => console.warn(message),
+        })
+      : null;
+  engines?.start();
+
   // Container operations (start, stop, restart, pause, logs, inspect) over the SSH
   // connection, each one audited and verified. Real data only.
   const containerService =
@@ -547,6 +563,7 @@ export async function startServer({
     runbooks: () => hub.currentRunbooks,
     diagnose: (id) => doctorFor(id),
     containers: (hostId) => containers?.snapshot(hostId) ?? null,
+    engines: engines ? () => engines.view() : undefined,
     containerAction: containerService
       ? (hostId, container, action, by) => containerService.perform(hostId, container, action, by)
       : undefined,
@@ -771,6 +788,10 @@ export async function startServer({
       });
       registerAlertRoutes(instance, { center: alerts, audit, demoMode: env.DATA_MODE === 'demo' });
       registerContainerRoutes(instance, { service: containerService });
+      registerEngineRoutes(instance, {
+        registry: engines,
+        hosts: () => hub.currentProvider.hosts,
+      });
       registerBackupRoutes(instance, {
         engine: backupEngine,
         store: backupStoreDb,
@@ -1006,6 +1027,7 @@ export async function startServer({
       unwatchFile(paths.runbooksFile);
       agentHub.close();
       threatHub?.stop();
+      engines?.stop();
       backupEngine?.stop();
       await exploreHub.close();
       hub.stop();

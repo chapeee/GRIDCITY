@@ -23,6 +23,7 @@ import {
   isContainerRef,
   type ContainerAction,
   type ContainerActionResult,
+  type ServerEngines,
 } from '@app/shared';
 import { randomUUID } from 'node:crypto';
 import type { ContainerSnapshot } from '../insights/containers';
@@ -51,6 +52,8 @@ export interface FleetAccess {
   diagnose?(id: string): Promise<DoctorReport | null>;
   /** Attack and exposure findings (real mode). */
   threats?(): ThreatsView;
+  /** The engine registry: engines and capabilities per server (real mode). */
+  engines?(): ServerEngines[];
   /** The latest container check of a server (real mode), null before the first one. */
   containers?(hostId: string): (ContainerSnapshot & { at: number }) | null;
   /** Runs a container action and verifies it (real mode). `by` goes to the audit log. */
@@ -458,6 +461,41 @@ export class FleetTools {
       setTimeout(() => this.jobs.delete(job.id), RESULT_KEEP_MS).unref?.();
     });
     return this.await(job, input.signal, () => controller.abort());
+  }
+
+  /**
+   * What each server can do: engines found, their versions, the capabilities
+   * this SSH user really has, and why the others are missing or denied.
+   */
+  listEngines(server?: string) {
+    const { fleet } = this.options;
+    if (!fleet.engines) {
+      return { error: 'Engine discovery runs with real servers only (this is demo data).' };
+    }
+    const wanted = server ? findHost(fleet.hosts(), server) : undefined;
+    if (server && !wanted) return { error: `There is no server "${server}".` };
+    return {
+      servers: fleet
+        .engines()
+        .filter((s) => !wanted || s.hostId === wanted.id)
+        .map((s) => ({
+          id: s.hostId,
+          name: s.hostName,
+          checkedAt: s.checkedAt ? new Date(s.checkedAt).toISOString() : null,
+          probeError: s.probeError,
+          engines: s.engines
+            .filter((e) => e.status !== 'missing')
+            .map((e) => ({
+              engine: e.engineId,
+              status: e.status,
+              version: e.version,
+              capabilities: e.capabilities,
+              note: e.note,
+              lastSuccess: e.lastSuccessAt ? new Date(e.lastSuccessAt).toISOString() : null,
+            })),
+          missing: s.engines.filter((e) => e.status === 'missing').map((e) => e.engineId),
+        })),
+    };
   }
 
   /** Containers per server, from the latest container check, with the actions each allows. */

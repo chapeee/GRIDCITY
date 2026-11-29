@@ -37,6 +37,7 @@ const CHANGE_KINDS = new Set([
   'key_imported',
   'key_installed',
   'host_key_trusted',
+  'engine_changed',
 ]);
 const CONNECTION_KINDS = new Set([
   'connection_opened',

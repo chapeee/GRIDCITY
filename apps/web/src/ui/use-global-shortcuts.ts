@@ -77,6 +77,7 @@ export function useGlobalShortcuts({ navigationOrder, onJackIn }: ShortcutOption
           else if (ui.upcomingOpen) ui.setUpcomingOpen(false);
           else if (ui.logsOpen) ui.setLogsOpen(false);
           else if (ui.containerTarget) ui.openContainer(null);
+          else if (ui.enginesOpen) ui.setEnginesOpen(false);
           else if (ui.costsOpen) ui.setCostsOpen(false);
           else if (ui.agentPanelOpen) ui.setAgentPanelOpen(false);
           else if (ui.ambientMode) ui.setAmbientMode(false);
