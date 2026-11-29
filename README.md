@@ -165,6 +165,10 @@ Apps that only speak stdio can reach it through a bridge such as
 | `list_resources`    | databases, buckets, probes and load balancers with their metrics                                                              | yes       |
 | `list_runbooks`     | saved diagnostic and maintenance commands and where they apply                                                                | yes       |
 | `run_command`       | runs a shell command on one server **after you approve it**                                                                   | no        |
+| `what_changed`      | deploys, containers, ports, packages and reboots in a time window, plus actions through GRIDCITY                              | yes       |
+| `list_engines`      | the engines each server has (Docker, Trivy, CrowdSec…) and the capabilities this SSH user really has                          | yes       |
+| `list_containers`   | containers with state, health, allowed actions and image vulnerability counts                                                 | yes       |
+| `container_action`  | start, stop, restart, pause or resume a container **after you approve it**, and whether the result was **verified**           | no        |
 | `wait_for_command`  | collects the result of a command that was still waiting for your approval                                                     | yes       |
 
 ### You stay in charge
@@ -553,6 +557,28 @@ Try it on purpose: `node scripts/security-lab.mjs up` starts a lab server with C
 Fail2ban and two attackers on a private Docker network; `attack` runs real brute force, password
 guessing and backdoor accounts against it.
 
+## Containers, engines and what changed
+
+- **Containers.** Click a container in a server's panel: logs, details (environment variable names
+  only, never values), and start / stop / restart / pause / resume. After every action GRIDCITY
+  watches the container until it can **prove** the result (state, start time, health check); if it
+  cannot, it says **not verified**. Removing containers is not offered.
+  [Containers guide](https://chapeee.github.io/GRIDCITY/docs/guides/containers/).
+- **Image vulnerabilities.** Where [Trivy](https://trivy.dev) is installed on a server, the images of
+  running containers are scanned there (never uploaded), a couple at a time at the lowest CPU
+  priority. Critical and high vulnerabilities become findings; the Vulnerabilities tab lists every
+  package with its fixed version.
+- **Engines.** The Engines panel shows, per server, which open-source tools GRIDCITY can use and
+  the capabilities this SSH user really has. Features appear only where their capability exists; a
+  missing engine never breaks anything else.
+  [Engines guide](https://chapeee.github.io/GRIDCITY/docs/guides/engines/).
+- **What changed.** Deploys (same container, new image), containers added or removed, ports opened
+  or closed, packages and reboots, next to what was done through GRIDCITY: in the Changes panel, the
+  incident timeline and the `what_changed` MCP tool.
+  [What changed guide](https://chapeee.github.io/GRIDCITY/docs/guides/what-changed/).
+
+All of it is free and runs on your machine and your servers: no account, no paid API, no limits.
+
 ## Backups & Restore
 
 The Backup Center (**B**, or **Backups** at the top right) backs up what you already connected,
@@ -711,7 +737,12 @@ frames are slow), the audit log, importing from `~/.ssh/config`, and replaying t
   listening ports and, where allowed with `sudo -n`, CrowdSec and Fail2ban; every few minutes
   Docker and the installed packages. It installs nothing and changes nothing on your servers.
 - It changes a server only when **you** click a fix (block an address, lock an account) after
-  seeing the exact command, or run a runbook or a terminal command yourself.
+  seeing the exact command, start / stop / restart / pause a container, or run a runbook or a
+  terminal command yourself.
+- Every 10 minutes it checks which engines are installed (`command -v`, `--version`, a read-only
+  `docker info`); where Trivy is installed it runs `trivy image` on the images of running
+  containers, at the lowest CPU priority. Both can be seen in the Engines panel; scanning can be
+  switched off there.
 - When you jack in, it opens an interactive shell on the existing connection. What you type runs
   with that user's permissions, exactly like `ssh`.
 - It keeps an **append-only audit log** of connections, host key refusals and terminal sessions

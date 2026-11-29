@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+**Containers, engines and what changed.** Everything here is free in the open-source edition, runs
+on your machine and your servers, and needs no account or paid service. Updating keeps all your
+data; the database gains one table (and is copied to `backups/` first, as every update does).
+
+- **Container operations.** Logs (tail, time window), details (environment variable names only,
+  secret-looking labels and arguments redacted) and start / stop / restart / pause / resume for
+  Docker and Podman containers. Every action is **verified** by watching the container afterwards
+  (state, new start time, health check) and reported as _not verified_ otherwise; disruptive ones
+  ask again; all are audited. AI agents get `list_containers` and `container_action` (approval card
+  for every action).
+- **Engine registry.** Per server, which engines GRIDCITY can use (Docker, Podman, Kubernetes,
+  Trivy, CrowdSec, Fail2ban, journald, systemd, restic), their versions, the capabilities this SSH
+  user really has, how to fix a denied one, and a manifest for each (rights, data read, cost,
+  licence). Features follow capabilities; failing servers are paused by a circuit breaker; status
+  changes are audited. New **Engines** panel and `list_engines` MCP tool.
+- **Image vulnerability scanning with Trivy**, where it is installed: images of running containers,
+  scanned on the server at the lowest CPU priority, a couple per round, rescanned when they change or
+  after a day. Critical and high vulnerabilities become findings; a **Vulnerabilities** tab per
+  container; counts in `list_containers`; a switch in the Engines panel.
+- **What changed.** Deploys (same container name, new image), containers added or removed, ports
+  opened or closed, packages installed, removed or upgraded, and reboots are recorded by comparing
+  successive readings, and merged with actions taken through GRIDCITY. New **What changed** panel,
+  entries in the incident timeline, and the `what_changed` MCP tool.
+
 ## 1.2.0 · 2026-11-15
 
 **Backups & Restore.** GRIDCITY now backs up and restores what you already connected, with the

@@ -46,6 +46,15 @@ infrastructure and serves the UI on `127.0.0.1`.
   ([details](../guides/doctor.md)).
 - **Storage.** SQLite: 30-second metric buckets, status transitions (incidents), sticky layout slots,
   app settings, the append-only audit log, and the encrypted credential vault.
+- **Engines.** Specialised open-source tools on your servers (Docker, Podman, Trivy, CrowdSec…)
+  are used through adapters, so the UI and AI agents only see GRIDCITY's own types. An engine
+  registry probes each server every 10 minutes and records the **capabilities** this SSH user really
+  has; features ask for a capability, not for a tool, and step aside when it is missing. Failing
+  servers are paused by a circuit breaker; status changes are audited
+  ([details](../guides/engines.md)).
+- **Change tracking.** Successive readings (containers, ports, packages, uptime) are compared and the
+  differences stored, then merged with audited actions for the incident timeline, the Changes panel
+  and `what_changed` ([details](../guides/what-changed.md)).
 - **AI.** An MCP endpoint for apps you run (Claude Code), and ACP for agents the app starts (Codex,
   Gemini CLI). Both go through one approval gate.
 

@@ -37,13 +37,17 @@ The web dev server runs on port 4601 and proxies to the API on 4600; open the li
 packages/shared/src     protocol, status rules, topology, Doctor model, replay, demo city
 apps/server/src
   agent/                MCP endpoint, ACP bridge, approvals, fleet tools
+  changes/              change tracking: diffs between readings, store, merge with the audit log
   cli/                  doctor, mcp-setup, add-host, import-ssh-config
   config/               yaml files: parse, validate, write (comments kept)
   connectors/           one file per resource kind
+  containers/           container adapter (Docker / Podman CLI), verified actions, routes
   doctor/               ladder, rules, verification, SSH, environment
+  engines/              engine registry: probe script, capabilities, circuit breaker
   fleet/                SSH fleet, resource fleet, state hub, topology, runbooks
   http/                 routes and the security guard
   metrics/              collector and discovery scripts and their parsers
+  scans/                image vulnerability scans (Trivy) as findings
   ssh/                  connections, keys, known_hosts, jump hosts
   storage/              SQLite: history, incidents, audit, vault
 apps/web/src
@@ -52,6 +56,24 @@ apps/web/src
   world/                the 3D scene: buildings, links, labels, camera
 website/                this documentation
 ```
+
+## Adding an engine
+
+An engine is an open-source tool GRIDCITY drives on a server. Keep it behind GRIDCITY's own types:
+
+1. Add a manifest to `ENGINE_CATALOG` in `packages/shared/src/engines.ts` (integration, capabilities,
+   rights, data read, cost, licence, install link) and any new capability to `EngineCapability`.
+   Read and write capabilities stay separate.
+2. Teach `apps/server/src/engines/probe.ts` to detect it: a read-only check that prints
+   `@@engine <id> <status> <version>` and one `@@cap` line per capability the SSH user really has.
+   Test the parser on captured output.
+3. Put the integration behind an adapter that returns GRIDCITY's types (see
+   `containers/adapter.ts`), and make the feature ask `registry.has(hostId, capability)` instead of
+   checking for the tool. Without the engine the feature steps aside; nothing else may break.
+4. Writes are opt-in, go through an approval for AI agents, are audited, and report only what was
+   verified afterwards. Interpolate nothing into a shell command that a strict pattern has not
+   checked.
+5. Check the licence: GRIDCITY runs engines as separate programs and never ships or links them.
 
 ## Renaming
 
