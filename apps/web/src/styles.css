@@ -4091,3 +4091,142 @@ button:disabled {
 .costs-services strong {
   font-family: var(--font-mono);
 }
+
+/* ---------- Container panel ---------- */
+
+.container-panel {
+  border-top-color: var(--color-online);
+}
+
+.container-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  margin: 4px 0 10px;
+}
+
+.container-badge {
+  padding: 1px 7px;
+  border: var(--panel-border);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-bright);
+}
+
+.container-badge.is-running,
+.container-badge.is-healthy {
+  color: var(--color-online);
+  border-color: var(--color-online);
+}
+
+.container-badge.is-paused,
+.container-badge.is-restarting,
+.container-badge.is-starting {
+  color: var(--color-degraded);
+  border-color: var(--color-degraded);
+}
+
+.container-badge.is-exited,
+.container-badge.is-dead,
+.container-badge.is-unhealthy {
+  color: var(--color-alert);
+  border-color: var(--color-alert);
+}
+
+.container-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.container-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  color: var(--color-degraded);
+  font-size: 12px;
+}
+
+.container-outcome {
+  margin: 0 0 10px;
+  padding: 6px 9px;
+  border: var(--panel-border);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.container-outcome.is-ok {
+  border-color: var(--color-online);
+}
+
+.container-outcome.is-warning {
+  border-color: var(--color-degraded);
+}
+
+.container-outcome.is-alert {
+  border-color: var(--color-alert);
+}
+
+.container-tabs {
+  display: inline-flex;
+  margin: 4px 0 10px;
+}
+
+.container-logs .logs-lines {
+  max-height: calc(100vh - 380px);
+  min-height: 160px;
+}
+
+.container-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px 14px;
+  margin: 0 0 8px;
+}
+
+.container-grid dt {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.container-grid dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.container-details h3 {
+  margin: 12px 0 4px;
+  font-size: 12px;
+}
+
+.container-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.container-list li.is-warning {
+  color: var(--color-degraded);
+}
+
+.hud-container-open {
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.hud-container-open:hover,
+.hud-container-open:focus-visible {
+  color: var(--color-online);
+  text-decoration: underline;
+}

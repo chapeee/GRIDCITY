@@ -16,7 +16,16 @@ import type {
   ResourceMetric,
   ResourceState,
 } from '@app/shared';
+import {
+  actionsFor,
+  CONTAINER_ACTIONS,
+  DISRUPTIVE_CONTAINER_ACTIONS,
+  isContainerRef,
+  type ContainerAction,
+  type ContainerActionResult,
+} from '@app/shared';
 import { randomUUID } from 'node:crypto';
+import type { ContainerSnapshot } from '../insights/containers';
 import type { ExecResult } from '../ssh/host-connection';
 import type { AuditLog } from '../storage/audit-log';
 import type { ApprovalGate, ApprovalOutcome } from './approvals';
@@ -42,6 +51,24 @@ export interface FleetAccess {
   diagnose?(id: string): Promise<DoctorReport | null>;
   /** Attack and exposure findings (real mode). */
   threats?(): ThreatsView;
+  /** The latest container check of a server (real mode), null before the first one. */
+  containers?(hostId: string): (ContainerSnapshot & { at: number }) | null;
+  /** Runs a container action and verifies it (real mode). `by` goes to the audit log. */
+  containerAction?(
+    hostId: string,
+    container: string,
+    action: ContainerAction,
+    by: string,
+  ): Promise<ContainerActionResult>;
+}
+
+export interface ContainerActionInput {
+  server: string;
+  container: string;
+  action: string;
+  reason?: string;
+  client: string;
+  signal?: AbortSignal;
 }
 
 export interface FleetToolsOptions {
@@ -425,6 +452,134 @@ export class FleetTools {
     };
     const controller = new AbortController();
     job.promise = this.execute(job, host, command, approvalInput, input, controller.signal);
+    this.jobs.set(job.id, job);
+    void job.promise.then((result) => {
+      job.result = result;
+      setTimeout(() => this.jobs.delete(job.id), RESULT_KEEP_MS).unref?.();
+    });
+    return this.await(job, input.signal, () => controller.abort());
+  }
+
+  /** Containers per server, from the latest container check, with the actions each allows. */
+  listContainers(server?: string) {
+    const { fleet } = this.options;
+    const hosts = server
+      ? [findHost(fleet.hosts(), server)].filter((h): h is Host => Boolean(h))
+      : fleet.hosts();
+    if (server && hosts.length === 0) return { error: `There is no server "${server}".` };
+    return {
+      servers: hosts.map((host) => {
+        const snapshot = fleet.containers?.(host.id) ?? null;
+        return {
+          id: host.id,
+          name: host.name,
+          engine: snapshot ? snapshot.docker : 'not checked yet',
+          checkedAt: snapshot ? new Date(snapshot.at).toISOString() : null,
+          containers: (snapshot?.containers ?? []).map((c) => ({
+            name: c.name,
+            image: c.image,
+            state: c.state,
+            health: c.health,
+            restarts: c.restarts,
+            cpuPercent: c.cpuPercent,
+            memory: c.memory,
+            actions: actionsFor(c.state),
+          })),
+        };
+      }),
+    };
+  }
+
+  /**
+   * Starts, stops, restarts, pauses or unpauses a container after the user
+   * allows it on a card (stop, restart and pause ask even on a trusted
+   * server), then reports what GRIDCITY verified afterwards.
+   */
+  async containerAction(input: ContainerActionInput): Promise<RunCommandResult> {
+    const { fleet, gate, audit } = this.options;
+    const perform = fleet.containerAction?.bind(fleet);
+    if (fleet.demoMode() || !perform) {
+      return refused('The app is showing demo data; there are no real containers.');
+    }
+    const action = input.action.trim().toLowerCase() as ContainerAction;
+    if (!CONTAINER_ACTIONS.includes(action)) {
+      return refused(
+        `Unknown action "${input.action}". Use one of: ${CONTAINER_ACTIONS.join(', ')}.`,
+      );
+    }
+    const container = input.container.trim();
+    if (!isContainerRef(container)) return refused('That is not a container name or id.');
+    const host = findHost(fleet.hosts(), input.server);
+    if (!host) return refused(`There is no server "${input.server}".`);
+    if (!fleet.isConnected(host.id)) {
+      return refused(`${host.name} is not connected right now, so nothing can run on it.`);
+    }
+    const job: Job = {
+      id: randomUUID(),
+      serverName: host.name,
+      needsInput: false,
+      phase: 'asking',
+      promise: Promise.resolve(refused('not started')),
+      result: null,
+    };
+    const controller = new AbortController();
+    const shown = `docker ${action} ${container}`;
+    const verb = { stop: 'stops', pause: 'pauses', restart: 'restarts' } as const;
+    job.promise = (async (): Promise<FinalResult> => {
+      const outcome = await gate.request(
+        {
+          id: job.id,
+          hostId: host.id,
+          hostName: host.name,
+          command: shown,
+          reason: input.reason?.trim() || null,
+          client: input.client,
+          risk: DISRUPTIVE_CONTAINER_ACTIONS.has(action)
+            ? `${verb[action as keyof typeof verb]} a running container`
+            : null,
+        },
+        controller.signal,
+      );
+      if (!outcome.allowed) {
+        audit?.append(
+          'agent_command_denied',
+          host.id,
+          `${input.client} (${outcome.why}): ${shown}`,
+        );
+        return refused(
+          outcome.why === 'denied'
+            ? `The user denied it.${outcome.note ? ` The user said: "${outcome.note}"` : ''} Do not retry.`
+            : 'Nobody allowed it, so nothing was done.',
+        );
+      }
+      job.phase = 'running';
+      try {
+        const by = outcome.by === 'you' ? 'you' : 'trusted server';
+        const result = await perform(
+          host.id,
+          container,
+          action,
+          `${input.client}, allowed by ${by}`,
+        );
+        const v = result.verification;
+        const summary = !result.accepted
+          ? `NOT DONE: the engine refused: ${result.error ?? 'unknown error'}`
+          : v.verified
+            ? `DONE and VERIFIED: ${v.detail}`
+            : `The engine accepted it, but it is NOT VERIFIED: ${v.detail} Tell the user; do not claim it worked.`;
+        const health = v.health ? `, health: ${v.health}` : '';
+        return {
+          state: 'done',
+          serverId: host.id,
+          exitCode: result.accepted && v.verified ? 0 : 1,
+          stdout: `${summary}\nstate: ${v.state ?? 'unknown'}${health} (${result.engine}, ${(result.durationMs / 1000).toFixed(1)} s)`,
+          stderr: '',
+          note: outcome.note,
+        };
+      } catch (error) {
+        return refused(`It could not be done on ${host.name}: ${(error as Error).message}`);
+      }
+    })();
     this.jobs.set(job.id, job);
     void job.promise.then((result) => {
       job.result = result;

@@ -48,7 +48,9 @@ export type AuditKind =
   | 'threat_acknowledged'
   | 'threat_fixed'
   // Log searches across servers (the query, never the results).
-  | 'logs_searched';
+  | 'logs_searched'
+  // Container actions (start, stop, restart, pause, unpause) and their verified outcome.
+  | 'container_action';
 
 export interface AuditEntry {
   id: number;

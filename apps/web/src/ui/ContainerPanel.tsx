@@ -1,0 +1,359 @@
+import {
+  actionsFor,
+  DISRUPTIVE_CONTAINER_ACTIONS,
+  type ContainerAction,
+  type ContainerActionResult,
+  type ContainerDetails,
+  type ContainerLogs,
+} from '@app/shared';
+import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useState } from 'react';
+import { containersApi } from '../data/containers-api';
+import { useFleetStore } from '../data/fleet-store';
+import { useServerLink } from '../data/server-link';
+import { useUiStore } from './ui-store';
+
+const LABEL: Record<ContainerAction, string> = {
+  start: 'Start',
+  stop: 'Stop',
+  restart: 'Restart',
+  pause: 'Pause',
+  unpause: 'Resume',
+};
+const TAILS = [100, 500, 2000] as const;
+const formatTimestamp = (ms: number) => new Date(ms).toLocaleString();
+const SINCE = [null, '15m', '1h', '24h'] as const;
+
+/**
+ * One container: what it is, its logs, and start / stop / restart / pause.
+ * Disruptive actions ask once more here; every action is checked afterwards
+ * and shown as verified only when GRIDCITY saw the result itself.
+ */
+export function ContainerPanel() {
+  const target = useUiStore((store) => store.containerTarget);
+  return (
+    <AnimatePresence>
+      {target && (
+        <motion.section
+          key={`${target.hostId}/${target.name}`}
+          className="security-panel container-panel"
+          aria-label={`Container ${target.name}`}
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 12 }}
+          transition={{ duration: 0.18 }}
+        >
+          <ContainerView hostId={target.hostId} name={target.name} />
+        </motion.section>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function ContainerView({ hostId, name }: { hostId: string; name: string }) {
+  const live = useServerLink((link) => link.source === 'server');
+  const hostName = useFleetStore((store) => store.hosts.find((h) => h.id === hostId)?.name);
+  const [tab, setTab] = useState<'logs' | 'details'>('logs');
+  const [details, setDetails] = useState<ContainerDetails | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<ContainerAction | null>(null);
+  const [running, setRunning] = useState<ContainerAction | null>(null);
+  const [result, setResult] = useState<ContainerActionResult | null>(null);
+
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    if (!live) return;
+    let cancelled = false;
+    containersApi
+      .inspect(hostId, name)
+      .then((d) => {
+        if (cancelled) return;
+        setDetails(d);
+        setError(null);
+      })
+      .catch((reason: Error) => !cancelled && setError(reason.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [hostId, name, live, version]);
+
+  const act = async (action: ContainerAction) => {
+    setConfirming(null);
+    setRunning(action);
+    setResult(null);
+    setError(null);
+    try {
+      setResult(await containersApi.act(hostId, name, action));
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setRunning(null);
+      setVersion((v) => v + 1);
+    }
+  };
+
+  const close = () => useUiStore.getState().openContainer(null);
+  const actions = details ? actionsFor(details.state) : [];
+
+  return (
+    <>
+      <header className="audit-header">
+        <h2>
+          {name}
+          <span className="alerts-meta"> on {hostName ?? hostId}</span>
+        </h2>
+        <div className="audit-actions">
+          <button type="button" onClick={close}>
+            Close <kbd>Esc</kbd>
+          </button>
+        </div>
+      </header>
+      {!live ? (
+        <p className="audit-note">DEMO DATA: there are no real containers to manage.</p>
+      ) : (
+        <>
+          {details && (
+            <p className="container-state">
+              <span className={`container-badge is-${details.state}`}>{details.state}</span>
+              {details.health && (
+                <span className={`container-badge is-${details.health}`}>{details.health}</span>
+              )}
+              <span className="alerts-meta">
+                {details.image} · {details.engine}
+                {details.compose &&
+                  ` · compose ${details.compose.project}/${details.compose.service}`}
+                {details.restartCount > 0 && ` · ${details.restartCount} restarts`}
+              </span>
+            </p>
+          )}
+          <div className="container-actions" role="group" aria-label="Actions">
+            {actions.map((action) =>
+              confirming === action ? (
+                <span key={action} className="container-confirm">
+                  {LABEL[action]} {name}?
+                  <button type="button" className="button-danger" onClick={() => void act(action)}>
+                    Yes, {LABEL[action].toLowerCase()}
+                  </button>
+                  <button type="button" onClick={() => setConfirming(null)}>
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <button
+                  key={action}
+                  type="button"
+                  disabled={running !== null}
+                  onClick={() =>
+                    DISRUPTIVE_CONTAINER_ACTIONS.has(action)
+                      ? setConfirming(action)
+                      : void act(action)
+                  }
+                >
+                  {running === action ? `${LABEL[action]}ing…` : LABEL[action]}
+                </button>
+              ),
+            )}
+          </div>
+          {running && (
+            <p className="settings-help">
+              Sent. Watching the container until the result is proven (up to a minute with a health
+              check)…
+            </p>
+          )}
+          {result && <ActionOutcome result={result} />}
+          {error && <p className="audit-error">{error}</p>}
+          <span className="segmented container-tabs">
+            <button type="button" aria-pressed={tab === 'logs'} onClick={() => setTab('logs')}>
+              Logs
+            </button>
+            <button
+              type="button"
+              aria-pressed={tab === 'details'}
+              onClick={() => setTab('details')}
+            >
+              Details
+            </button>
+          </span>
+          {tab === 'logs' ? (
+            <LogsView hostId={hostId} name={name} />
+          ) : details ? (
+            <DetailsView details={details} />
+          ) : null}
+        </>
+      )}
+    </>
+  );
+}
+
+function ActionOutcome({ result }: { result: ContainerActionResult }) {
+  const v = result.verification;
+  const tone = !result.accepted ? 'is-alert' : v.verified ? 'is-ok' : 'is-warning';
+  const title = !result.accepted
+    ? `${LABEL[result.action]} refused`
+    : v.verified
+      ? `${LABEL[result.action]}: verified`
+      : `${LABEL[result.action]} sent, NOT verified`;
+  return (
+    <p className={`container-outcome ${tone}`} role="status">
+      <strong>{title}</strong> {v.detail}{' '}
+      <span className="alerts-meta">
+        ({(result.durationMs / 1000).toFixed(1)} s, in the audit log)
+      </span>
+    </p>
+  );
+}
+
+function LogsView({ hostId, name }: { hostId: string; name: string }) {
+  const [tail, setTail] = useState<(typeof TAILS)[number]>(100);
+  const [since, setSince] = useState<(typeof SINCE)[number]>(null);
+  const [logs, setLogs] = useState<ContainerLogs | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const load = () => {
+    setLoading(true);
+    setVersion((v) => v + 1);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    containersApi
+      .logs(hostId, name, tail, since)
+      .then((l) => {
+        if (cancelled) return;
+        setLogs(l);
+        setError(null);
+      })
+      .catch((reason: Error) => !cancelled && setError(reason.message))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [hostId, name, tail, since, version]);
+
+  return (
+    <div className="container-logs">
+      <div className="logs-options">
+        <span className="segmented">
+          {TAILS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={tail === value}
+              onClick={() => {
+                setLoading(true);
+                setTail(value);
+              }}
+            >
+              {value} lines
+            </button>
+          ))}
+        </span>
+        <span className="segmented">
+          {SINCE.map((value) => (
+            <button
+              key={value ?? 'all'}
+              type="button"
+              aria-pressed={since === value}
+              onClick={() => {
+                setLoading(true);
+                setSince(value);
+              }}
+            >
+              {value ?? 'any time'}
+            </button>
+          ))}
+        </span>
+        <button type="button" onClick={load} disabled={loading}>
+          {loading ? 'Loading…' : 'Refresh'}
+        </button>
+      </div>
+      {error && <p className="audit-error">{error}</p>}
+      {logs && (
+        <>
+          {logs.truncated && <p className="settings-help">Showing the newest 2 MB.</p>}
+          <pre className="logs-lines">
+            {logs.lines.length === 0 ? 'No log lines.' : logs.lines.join('\n')}
+          </pre>
+        </>
+      )}
+    </div>
+  );
+}
+
+function DetailsView({ details }: { details: ContainerDetails }) {
+  const rows: [string, string][] = [
+    ['Id', details.id],
+    ['Image', details.image],
+    ['Image id', details.imageId.replace(/^sha256:/, '').slice(0, 12) || '—'],
+    ['Created', details.created ? formatTimestamp(details.created) : '—'],
+    ['Started', details.startedAt ? formatTimestamp(details.startedAt) : '—'],
+    ['Last exit code', String(details.exitCode)],
+    ['Restart policy', details.restartPolicy],
+    ['Command', details.command || '—'],
+    ['Networks', details.networks.join(', ') || '—'],
+  ];
+  return (
+    <div className="container-details">
+      <dl className="container-grid">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <h3>Ports</h3>
+      {details.ports.length === 0 ? (
+        <p className="hud-muted">None published.</p>
+      ) : (
+        <ul className="container-list">
+          {details.ports.map((p) => (
+            <li key={`${p.container}-${p.host}`}>
+              {p.container} {p.host ? `→ ${p.host}` : '(not published)'}
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3>Mounts</h3>
+      {details.mounts.length === 0 ? (
+        <p className="hud-muted">None.</p>
+      ) : (
+        <ul className="container-list">
+          {details.mounts.map((m) => (
+            <li key={m.destination}>
+              {m.destination} ← {m.source}{' '}
+              <small>
+                ({m.type}, {m.mode})
+              </small>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3>Environment</h3>
+      <p className="settings-help">
+        Variable names only: values often hold passwords and never leave the server.
+      </p>
+      <p className="hud-ports">
+        {details.envNames.map((env) => (
+          <span key={env} className="hud-port">
+            {env}
+          </span>
+        ))}
+      </p>
+      {details.healthLog.length > 0 && (
+        <>
+          <h3>Health checks</h3>
+          <ul className="container-list">
+            {details.healthLog.map((entry, index) => (
+              <li key={index} className={entry.exitCode === 0 ? undefined : 'is-warning'}>
+                {entry.at ? formatTimestamp(entry.at) : ''} exit {entry.exitCode}
+                {entry.output && <small> {entry.output}</small>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}

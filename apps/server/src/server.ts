@@ -88,6 +88,8 @@ import { registerBackupRoutes } from './backup/routes';
 import { BackupStore } from './backup/store';
 import type { DestinationDeps } from './backup/destinations';
 import { detectInstall, UpdateChecker, updateCheckLockedOff } from './updates/update-check';
+import { ContainerService } from './containers/service';
+import { registerContainerRoutes } from './containers/routes';
 
 /** How often hosts.yaml is checked for changes (polling works on every platform and in Docker). */
 const HOSTS_FILE_POLL_MS = 2000;
@@ -398,6 +400,19 @@ export async function startServer({
     connection: connectionFor,
     hostLabel,
   };
+  // Container operations (start, stop, restart, pause, logs, inspect) over the SSH
+  // connection, each one audited and verified. Real data only.
+  const containerService =
+    env.DATA_MODE === 'real'
+      ? new ContainerService({
+          runnerFor: connectionFor,
+          hostName: (hostId) =>
+            hub.currentProvider.hosts.find((h) => h.id === hostId)?.name ?? null,
+          audit,
+          onChanged: () => void threatHub?.runProducer('containers'),
+        })
+      : null;
+
   const backupStoreDb = env.DATA_MODE === 'real' ? new BackupStore(db) : null;
   const backupEngine = backupStoreDb
     ? new BackupEngine({
@@ -531,6 +546,10 @@ export async function startServer({
     districts: () => hub.currentDistricts,
     runbooks: () => hub.currentRunbooks,
     diagnose: (id) => doctorFor(id),
+    containers: (hostId) => containers?.snapshot(hostId) ?? null,
+    containerAction: containerService
+      ? (hostId, container, action, by) => containerService.perform(hostId, container, action, by)
+      : undefined,
   };
   const gate = new ApprovalGate();
   const fleetTools = new FleetTools({ fleet: fleetAccess, gate, audit });
@@ -751,6 +770,7 @@ export async function startServer({
         reload: reloadResources, // the new building appears at once
       });
       registerAlertRoutes(instance, { center: alerts, audit, demoMode: env.DATA_MODE === 'demo' });
+      registerContainerRoutes(instance, { service: containerService });
       registerBackupRoutes(instance, {
         engine: backupEngine,
         store: backupStoreDb,

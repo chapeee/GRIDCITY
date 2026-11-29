@@ -26,6 +26,7 @@ import { SecurityPanel } from './ui/SecurityPanel';
 import { UpcomingPanel } from './ui/UpcomingPanel';
 import { IncidentPanel } from './ui/IncidentPanel';
 import { LogsPanel } from './ui/LogsPanel';
+import { ContainerPanel } from './ui/ContainerPanel';
 import { CostsPanel } from './ui/CostsPanel';
 import {
   LiteModeSuggestion,
@@ -105,6 +106,7 @@ export function App() {
       <UpcomingPanel />
       <IncidentPanel />
       <LogsPanel />
+      <ContainerPanel />
       <CostsPanel />
       <RunbookPanel />
       <DoctorPanel />

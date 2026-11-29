@@ -18,6 +18,7 @@ const COMMAND_KINDS = new Set([
   'runbook_run',
   'fleet_command_run',
   'threat_fixed',
+  'container_action',
   'terminal_opened',
   'terminal_closed',
 ]);

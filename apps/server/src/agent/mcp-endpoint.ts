@@ -244,6 +244,53 @@ export function buildMcpServer(options: McpEndpointOptions, client: string): Mcp
   );
 
   server.registerTool(
+    'list_containers',
+    {
+      title: 'Containers on the servers',
+      description:
+        'Docker or Podman containers per server from the latest check: image, state, health, restarts, CPU, memory ' +
+        'and the actions each one allows now (start, stop, restart, pause, unpause). ' +
+        'engine "denied" means Docker is installed but the SSH user may not use it.',
+      inputSchema: z.object({
+        server: z.string().optional().describe('Server id or name; omit for every server.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (input) => json(options.tools.listContainers(input.server)),
+  );
+
+  server.registerTool(
+    'container_action',
+    {
+      title: 'Start, stop, restart, pause or unpause a container',
+      description:
+        `Acts on one container after the user allows it in ${appName} (stop, restart and pause always ask). ` +
+        'Then GRIDCITY watches the container and reports whether the result is VERIFIED (expected state reached, ' +
+        'still there a moment later, health check not unhealthy). Never tell the user it worked unless it says VERIFIED. ' +
+        'Like run_command it may answer WAITING with a request_id: then call wait_for_command. Removing containers is not offered.',
+      inputSchema: z.object({
+        server: z.string().describe('Server id or name from list_servers.'),
+        container: z.string().describe('Container name or id from list_containers.'),
+        action: z.enum(['start', 'stop', 'restart', 'pause', 'unpause']),
+        reason: z.string().optional().describe('One sentence for the user: why.'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    async (input, ctx) => {
+      const result = await options.tools.containerAction({
+        server: input.server,
+        container: input.container,
+        action: input.action,
+        reason: input.reason,
+        client,
+        signal: ctx.mcpReq.signal,
+      });
+      const { text, isError } = describeRunResult(result, appName);
+      return { content: [{ type: 'text', text }], isError };
+    },
+  );
+
+  server.registerTool(
     'run_command',
     {
       title: 'Run a command on a server',

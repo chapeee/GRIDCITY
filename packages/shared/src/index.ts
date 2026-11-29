@@ -26,3 +26,4 @@ export * from './threats';
 export * from './command-text';
 export * from './updates';
 export * from './backup';
+export * from './containers';
