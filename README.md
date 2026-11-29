@@ -564,13 +564,14 @@ guessing and backdoor accounts against it.
   watches the container until it can **prove** the result (state, start time, health check); if it
   cannot, it says **not verified**. Removing containers is not offered.
   [Containers guide](https://chapeee.github.io/GRIDCITY/docs/guides/containers/).
-- **Image vulnerabilities.** Where [Trivy](https://trivy.dev) is installed on a server, the images of
-  running containers are scanned there (never uploaded), a couple at a time at the lowest CPU
-  priority. Critical and high vulnerabilities become findings; the Vulnerabilities tab lists every
+- **Image vulnerabilities.** Switch it on in Settings → Engines (it is off by default). Where
+  [Trivy](https://trivy.dev) is installed on a server, the images of running containers are then
+  scanned there (never uploaded), a couple at a time at the lowest CPU priority. Critical and high vulnerabilities become findings; the Vulnerabilities tab lists every
   package with its fixed version.
 - **Engines.** The Engines panel shows, per server, which open-source tools GRIDCITY can use and
   the capabilities this SSH user really has. Features appear only where their capability exists; a
-  missing engine never breaks anything else.
+  missing engine never breaks anything else. **Solve now** hands a broken or missing engine to your
+  AI agent, which looks first, explains the fix and asks before every command.
   [Engines guide](https://chapeee.github.io/GRIDCITY/docs/guides/engines/).
 - **What changed.** Deploys (same container, new image), containers added or removed, ports opened
   or closed, packages and reboots, next to what was done through GRIDCITY: in the Changes panel, the
@@ -740,9 +741,9 @@ frames are slow), the audit log, importing from `~/.ssh/config`, and replaying t
   seeing the exact command, start / stop / restart / pause a container, or run a runbook or a
   terminal command yourself.
 - Every 10 minutes it checks which engines are installed (`command -v`, `--version`, a read-only
-  `docker info`); where Trivy is installed it runs `trivy image` on the images of running
-  containers, at the lowest CPU priority. Both can be seen in the Engines panel; scanning can be
-  switched off there.
+  `docker info`). Image scanning is **off until you switch it on** (Settings → Engines); then,
+  where Trivy is installed, it runs `trivy image` on the images of running containers, at the
+  lowest CPU priority.
 - When you jack in, it opens an interactive shell on the existing connection. What you type runs
   with that user's permissions, exactly like `ssh`.
 - It keeps an **append-only audit log** of connections, host key refusals and terminal sessions

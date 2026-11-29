@@ -20,6 +20,22 @@ To see the whole city at one of those moments, use [time travel](./time-travel.m
 
 **Ctrl+K → Settings…**
 
+### Appearance
+
+Saved in this browser; each person picks their own.
+
+- **Theme:** Default (blue-black and cyan), **Sun** (warm amber), **Galaxy** (deep violet) or
+  **Aurora** (green). A theme sets the background and line colours of the panels and the city.
+- **Font:** System (your operating system's sans-serif, the default), Arial, Verdana, or Mono (the
+  original IBM Plex Mono). Logs, command output and keys stay monospace.
+- **Background** and **Lines:** colour swatches on top of the theme, or any colour with the last
+  (rainbow) swatch. "Back to the theme's colours" undoes them.
+
+Status colours never change: cyan is healthy, amber needs attention, red is an error, in every
+theme.
+
+### Server settings
+
 | Setting               | Default          | Meaning                                        |
 | --------------------- | ---------------- | ---------------------------------------------- |
 | Keep history for      | 7 days (1–90)    | metrics and incidents; older rows are deleted  |

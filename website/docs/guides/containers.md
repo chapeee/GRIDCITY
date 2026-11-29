@@ -57,9 +57,12 @@ images of running containers for known vulnerabilities:
   (critical and high by default, or all) with the package, installed and fixed versions and a link
   to the advisory. **Scan now** starts a round at once.
 
+**Scanning is off by default.** Switch it on in **Settings → Engines**, and off again at any time;
+switching it off keeps existing findings as they were. The change is in the audit log.
+
 Install Trivy on a server with its
-[official instructions](https://trivy.dev/latest/getting-started/installation/); GRIDCITY finds it
-within 10 minutes (or press **Check now** in the Engines panel). Scanning can be switched off in the
-Engines panel; existing findings then stay as they were.
+[official instructions](https://trivy.dev/latest/getting-started/installation/), or press **Install
+with AI** next to Trivy in the Engines panel. GRIDCITY finds it within 10 minutes (or press **Check
+now** in the Engines panel).
 
 The first scan on a server takes longer (a minute or two) while Trivy downloads its database.

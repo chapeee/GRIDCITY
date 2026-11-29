@@ -16,11 +16,18 @@ data; the database gains one table (and is copied to `backups/` first, as every 
   Trivy, CrowdSec, Fail2ban, journald, systemd, restic), their versions, the capabilities this SSH
   user really has, how to fix a denied one, and a manifest for each (rights, data read, cost,
   licence). Features follow capabilities; failing servers are paused by a circuit breaker; status
-  changes are audited. New **Engines** panel and `list_engines` MCP tool.
+  changes are audited. New **Engines** panel and `list_engines` MCP tool. **Solve now** (or
+  **Install with AI**) on an engine with a problem hands it to the AI agent with the facts and the
+  rules (look first, explain, smallest change); every command still needs your approval. With no
+  agent running, the request waits in the agent panel, or can be copied to your own MCP app.
 - **Image vulnerability scanning with Trivy**, where it is installed: images of running containers,
   scanned on the server at the lowest CPU priority, a couple per round, rescanned when they change or
   after a day. Critical and high vulnerabilities become findings; a **Vulnerabilities** tab per
-  container; counts in `list_containers`; a switch in the Engines panel.
+  container; counts in `list_containers`. **Off by default**: switch it on in Settings → Engines.
+- **Appearance** (Settings → Appearance, saved per browser): three new themes (**Sun**, **Galaxy**,
+  **Aurora**) next to the default, the UI font (system sans-serif by default, Arial, Verdana or the
+  original mono), and the background and line colours as swatches. The 3D city follows the theme;
+  status colours never change.
 - **What changed.** Deploys (same container name, new image), containers added or removed, ports
   opened or closed, packages installed, removed or upgraded, and reboots are recorded by comparing
   successive readings, and merged with actions taken through GRIDCITY. New **What changed** panel,
