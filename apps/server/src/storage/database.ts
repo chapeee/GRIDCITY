@@ -180,6 +180,21 @@ const MIGRATIONS: readonly string[] = [
     read   INTEGER NOT NULL DEFAULT 0
   );
   `,
+  // 6: change tracking (containers deployed, ports, packages, reboots).
+  `
+  CREATE TABLE change_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    at         INTEGER NOT NULL,
+    host_id    TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    subject    TEXT NOT NULL,
+    from_value TEXT,
+    to_value   TEXT,
+    detail     TEXT NOT NULL
+  );
+  CREATE INDEX change_events_at ON change_events (at);
+  CREATE INDEX change_events_host ON change_events (host_id, at);
+  `,
 ];
 
 /** How many schema migrations this version knows (PRAGMA user_version after migrating). */

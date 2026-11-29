@@ -40,6 +40,12 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M9.8 6.2c-.4-.6-1-.9-1.8-.9-1 0-1.7.5-1.7 1.3 0 1.8 3.6.9 3.6 2.8 0 .8-.8 1.3-1.9 1.3-.8 0-1.5-.4-1.9-1M8 4v1.3M8 10.7V12" />
     </>
   ),
+  changes: (
+    <>
+      <path d="M2 4.5h9M8.5 2 11 4.5 8.5 7" />
+      <path d="M14 11.5H5M7.5 9 5 11.5 7.5 14" />
+    </>
+  ),
   engine: (
     <>
       <path d="M4.5 4.5h7v7h-7z" />
@@ -128,6 +134,7 @@ export function TopToolbar() {
       upcoming: store.upcomingOpen,
       logs: store.logsOpen,
       engines: store.enginesOpen,
+      changes: store.changesTarget !== undefined,
       costs: store.costsOpen,
       backups: store.backupTab !== null,
       connect: store.connectResourceOpen,
@@ -159,6 +166,7 @@ export function TopToolbar() {
     state.setUpcomingOpen(false);
     state.setLogsOpen(false);
     state.setEnginesOpen(false);
+    state.openChanges(undefined);
     state.setCostsOpen(false);
     return useUiStore.getState();
   };
@@ -232,6 +240,12 @@ export function TopToolbar() {
           shortcut="L"
           active={ui.logs}
           onClick={() => (ui.logs ? close().setLogsOpen(false) : store().setLogsOpen(true))}
+        />
+        <ToolButton
+          icon="changes"
+          label="What changed on the servers"
+          active={ui.changes}
+          onClick={() => (ui.changes ? close().openChanges(undefined) : store().openChanges(null))}
         />
         <ToolButton
           icon="engine"

@@ -22,6 +22,7 @@ import {
   DISRUPTIVE_CONTAINER_ACTIONS,
   isContainerRef,
   type ContainerAction,
+  type ChangesView,
   type ContainerActionResult,
   type ImageScan,
   type ServerEngines,
@@ -59,6 +60,8 @@ export interface FleetAccess {
   containers?(hostId: string): (ContainerSnapshot & { at: number }) | null;
   /** The latest vulnerability scan of an image (Trivy), when one was made. */
   imageScan?(hostId: string, imageId: string): ImageScan | null;
+  /** Change tracking (real mode): observed and audited changes, newest first. */
+  changes?(since: number, until: number, hostId: string | null, limit: number): ChangesView;
   /** Runs a container action and verifies it (real mode). `by` goes to the audit log. */
   containerAction?(
     hostId: string,
@@ -498,6 +501,48 @@ export class FleetTools {
             })),
           missing: s.engines.filter((e) => e.status === 'missing').map((e) => e.engineId),
         })),
+    };
+  }
+
+  /**
+   * What changed on the servers in a time window: deploys, containers added or
+   * removed, ports opened or closed, packages, reboots (observed) and what was
+   * done through GRIDCITY (audited). The first answer to "why did it break?".
+   */
+  whatChanged(input: { server?: string; hours?: number; until?: string }) {
+    const { fleet } = this.options;
+    if (!fleet.changes) {
+      return { error: 'Change tracking runs with real servers only (this is demo data).' };
+    }
+    const host = input.server ? findHost(fleet.hosts(), input.server) : undefined;
+    if (input.server && !host) return { error: `There is no server "${input.server}".` };
+    const until = input.until ? Date.parse(input.until) : Date.now();
+    if (!Number.isFinite(until)) return { error: '"until" must be an ISO date and time.' };
+    const hours = Math.min(Math.max(input.hours ?? 24, 1), 24 * 90);
+    const since = until - hours * 3_600_000;
+    const view = fleet.changes(since, until, host?.id ?? null, 300);
+    const names = new Map(fleet.hosts().map((h) => [h.id, h.name]));
+    return {
+      window: { since: new Date(since).toISOString(), until: new Date(until).toISOString() },
+      count: view.changes.length,
+      changes: view.changes.map((c) => ({
+        at: new Date(c.at).toISOString(),
+        server: names.get(c.hostId) ?? c.hostId,
+        kind: c.kind,
+        what: c.subject,
+        from: c.from,
+        to: c.to,
+        detail: c.detail,
+        source: c.source,
+      })),
+      trackingSince: Object.fromEntries(
+        Object.entries(view.trackingSince)
+          .filter(([id]) => !host || id === host.id)
+          .map(([id, at]) => [names.get(id) ?? id, new Date(at).toISOString()]),
+      ),
+      note:
+        'Observed changes are differences between successive readings: containers and ports every minute or so, ' +
+        'packages twice a day, reboots from uptime. Nothing before "trackingSince" is known.',
     };
   }
 

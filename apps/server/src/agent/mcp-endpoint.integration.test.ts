@@ -141,6 +141,7 @@ describe('MCP endpoint', () => {
       'run_command',
       'security_findings',
       'wait_for_command',
+      'what_changed',
     ]);
 
     const result = await client.callTool({ name: 'list_servers', arguments: {} });

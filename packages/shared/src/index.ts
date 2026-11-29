@@ -29,3 +29,4 @@ export * from './backup';
 export * from './containers';
 export * from './engines';
 export * from './image-scan';
+export * from './changes';

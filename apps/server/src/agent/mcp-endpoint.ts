@@ -260,6 +260,33 @@ export function buildMcpServer(options: McpEndpointOptions, client: string): Mcp
   );
 
   server.registerTool(
+    'what_changed',
+    {
+      title: 'What changed on the servers',
+      description:
+        'Changes in a time window, newest first: containers deployed (same name, new image), added or removed, ' +
+        'ports opened or closed, packages installed, removed or upgraded, reboots (all observed on the servers), ' +
+        'and actions taken through GRIDCITY (source "gridcity"). Use it first when something broke: ' +
+        'what changed shortly before is the usual cause.',
+      inputSchema: z.object({
+        server: z.string().optional().describe('Server id or name; omit for every server.'),
+        hours: z
+          .number()
+          .min(1)
+          .max(2160)
+          .optional()
+          .describe('How far back to look from "until" (default 24).'),
+        until: z
+          .string()
+          .optional()
+          .describe('End of the window as an ISO date and time (default now), e.g. when it broke.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (input) => json(options.tools.whatChanged(input)),
+  );
+
+  server.registerTool(
     'list_containers',
     {
       title: 'Containers on the servers',

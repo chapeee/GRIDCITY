@@ -1,5 +1,5 @@
 import type { AuditEntry } from '../storage/audit-log';
-import type { HostStatus, ThreatFinding } from '@app/shared';
+import { CHANGE_LABEL, type ChangeEvent, type HostStatus, type ThreatFinding } from '@app/shared';
 
 /** One line of the incident timeline. */
 export interface IncidentEvent {
@@ -63,6 +63,8 @@ export function buildIncidentTimeline(input: {
   statuses: { targetId: string; at: number; status: HostStatus; reason: string | null }[];
   findings: ThreatFinding[];
   audit: AuditEntry[];
+  /** Changes GRIDCITY saw on the servers (deploys, ports, packages, reboots). */
+  changes?: ChangeEvent[];
 }): IncidentEvent[] {
   const { since, until, targetId } = input;
   const mine = (id: string | null) => targetId === null || id === targetId;
@@ -131,6 +133,17 @@ export function buildIncidentTimeline(input: {
       title: entry.kind.replace(/_/g, ' '),
       detail: entry.detail,
       tone: /lost|failed|refused|unreachable|denied/.test(entry.kind) ? 'warning' : 'neutral',
+    });
+  }
+  for (const c of input.changes ?? []) {
+    if (!mine(c.hostId) || c.at < since || c.at > until) continue;
+    events.push({
+      at: c.at,
+      kind: 'change',
+      targetId: c.hostId,
+      title: CHANGE_LABEL[c.kind],
+      detail: c.detail,
+      tone: c.kind === 'reboot' || c.kind === 'port-opened' ? 'warning' : 'neutral',
     });
   }
   return events.sort((a, b) => a.at - b.at).slice(0, 1500);

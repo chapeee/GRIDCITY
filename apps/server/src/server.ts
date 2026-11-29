@@ -94,6 +94,8 @@ import { EngineRegistry } from './engines/registry';
 import { registerEngineRoutes } from './engines/routes';
 import { createImageScanProducer } from './scans/image-scan-producer';
 import { registerScanRoutes } from './scans/routes';
+import { ChangeStore, ChangeTracker, auditedChanges, mergeChanges } from './changes/tracker';
+import { registerChangeRoutes } from './changes/routes';
 
 /** How often hosts.yaml is checked for changes (polling works on every platform and in Docker). */
 const HOSTS_FILE_POLL_MS = 2000;
@@ -270,6 +272,18 @@ export async function startServer({
   // them (capability discovery, health, last success, circuit breaker). Real data only.
   let engines: EngineRegistry | null = null;
   let images: ReturnType<typeof createImageScanProducer> | undefined;
+  // Change tracking: differences between successive readings of each server.
+  let changeTracker: ChangeTracker | null = null;
+  const changeStore = new ChangeStore(db);
+  const changesView = (since: number, until: number, hostId: string | null, limit: number) => ({
+    changes: mergeChanges(
+      changeStore.between(since, until, hostId, limit),
+      auditedChanges(audit.between(since, until)).filter((c) => !hostId || c.hostId === hostId),
+      limit,
+    ),
+    trackingSince: changeTracker?.trackingSince() ?? {},
+    demo: false,
+  });
   const hub = new StateHub({
     provider,
     resources: resourceProvider,
@@ -304,6 +318,13 @@ export async function startServer({
 
   if (env.DATA_MODE === 'real') {
     const threatStore = new ThreatStore(db);
+    changeTracker = new ChangeTracker({
+      hostIds: () => hub.currentProvider.hosts.map((host) => host.id),
+      containers: (hostId) => containers?.snapshot(hostId) ?? null,
+      states: () => hub.currentProvider.currentStates(Date.now()),
+      baselines: threatStore,
+      store: changeStore,
+    });
     backups = backupStore(threatStore);
     costsStore = threatStore;
     const sshRunner = (hostId: string) => {
@@ -362,6 +383,8 @@ export async function startServer({
           hosts: () => hub.currentProvider.hosts,
           runnerFor: sshRunner,
           cache: threatStore,
+          onInstalled: (hostId, installed, now) =>
+            changeTracker?.observePackages(hostId, installed.packages, now),
         }),
         createBackupProducer({
           load: () => backups?.load() ?? [],
@@ -438,6 +461,7 @@ export async function startServer({
     hostLabel,
   };
   engines?.start();
+  changeTracker?.start();
 
   // Container operations (start, stop, restart, pause, logs, inspect) over the SSH
   // connection, each one audited and verified. Real data only.
@@ -588,6 +612,7 @@ export async function startServer({
     containers: (hostId) => containers?.snapshot(hostId) ?? null,
     engines: engines ? () => engines.view() : undefined,
     imageScan: (hostId, imageId) => images?.scan(hostId, imageId) ?? null,
+    changes: env.DATA_MODE === 'real' ? changesView : undefined,
     containerAction: containerService
       ? (hostId, container, action, by) => containerService.perform(hostId, container, action, by)
       : undefined,
@@ -812,6 +837,9 @@ export async function startServer({
       });
       registerAlertRoutes(instance, { center: alerts, audit, demoMode: env.DATA_MODE === 'demo' });
       registerContainerRoutes(instance, { service: containerService });
+      registerChangeRoutes(instance, {
+        changes: env.DATA_MODE === 'real' ? changesView : null,
+      });
       registerScanRoutes(instance, {
         scans:
           images && costsStore
@@ -888,6 +916,7 @@ export async function startServer({
             statuses: statusEvents?.between(since, until) ?? [],
             findings: threatHub?.between(since, until) ?? [],
             audit: audit.between(since, until),
+            changes: changeStore.between(since, until, targetId, 1000),
           }),
         fixes: threatHub
           ? {
@@ -1065,6 +1094,7 @@ export async function startServer({
       agentHub.close();
       threatHub?.stop();
       engines?.stop();
+      changeTracker?.stop();
       backupEngine?.stop();
       await exploreHub.close();
       hub.stop();

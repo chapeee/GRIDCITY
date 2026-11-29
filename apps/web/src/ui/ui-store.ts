@@ -57,6 +57,8 @@ interface UiStore {
   logsOpen: boolean;
   /** The engine registry panel. */
   enginesOpen: boolean;
+  /** The Changes panel: undefined closed, null every server, or one server id. */
+  changesTarget: string | null | undefined;
   /** One container: details, logs and actions (null: closed). */
   containerTarget: { hostId: string; name: string } | null;
   /** Cloud costs. */
@@ -117,6 +119,7 @@ interface UiStore {
   setLogsOpen(open: boolean): void;
   openContainer(target: { hostId: string; name: string } | null): void;
   setEnginesOpen(open: boolean): void;
+  openChanges(target: string | null | undefined): void;
   setCostsOpen(open: boolean): void;
   openBackups(tab: BackupTab | null): void;
   openIncident(incident: { at: number; targetId: string | null } | null): void;
@@ -157,6 +160,7 @@ const SIDE_PANELS_CLOSED = {
   logsOpen: false,
   containerTarget: null,
   enginesOpen: false,
+  changesTarget: undefined,
   costsOpen: false,
   auditLogOpen: false,
   settingsOpen: false,
@@ -190,6 +194,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   logsOpen: false,
   containerTarget: null,
   enginesOpen: false,
+  changesTarget: undefined,
   costsOpen: false,
   backupTab: null,
   incident: null,
@@ -263,6 +268,12 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set(open ? { ...SIDE_PANELS_CLOSED, logsOpen: true } : { logsOpen: false }),
   openContainer: (target) =>
     set(target ? { ...SIDE_PANELS_CLOSED, containerTarget: target } : { containerTarget: null }),
+  openChanges: (target) =>
+    set(
+      target !== undefined
+        ? { ...SIDE_PANELS_CLOSED, changesTarget: target }
+        : { changesTarget: undefined },
+    ),
   setEnginesOpen: (open) =>
     set(open ? { ...SIDE_PANELS_CLOSED, enginesOpen: true } : { enginesOpen: false }),
   openBackups: (tab) => set({ backupTab: tab, paletteOpen: false }),

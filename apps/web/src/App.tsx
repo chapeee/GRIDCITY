@@ -28,6 +28,7 @@ import { IncidentPanel } from './ui/IncidentPanel';
 import { LogsPanel } from './ui/LogsPanel';
 import { ContainerPanel } from './ui/ContainerPanel';
 import { EnginesPanel } from './ui/EnginesPanel';
+import { ChangesPanel } from './ui/ChangesPanel';
 import { CostsPanel } from './ui/CostsPanel';
 import {
   LiteModeSuggestion,
@@ -109,6 +110,7 @@ export function App() {
       <LogsPanel />
       <ContainerPanel />
       <EnginesPanel />
+      <ChangesPanel />
       <CostsPanel />
       <RunbookPanel />
       <DoctorPanel />

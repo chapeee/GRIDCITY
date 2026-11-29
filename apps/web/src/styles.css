@@ -4373,3 +4373,62 @@ button:disabled {
 .vuln-table td {
   overflow-wrap: anywhere;
 }
+
+/* What changed (change tracking). */
+.changes-list {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.changes-list li {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 2px 8px;
+  align-items: baseline;
+  padding: 5px 0 5px 8px;
+  border-bottom: var(--panel-border);
+  border-left: 2px solid transparent;
+  font-size: 12px;
+}
+
+.changes-list li.is-warning {
+  border-left-color: var(--color-degraded);
+}
+
+.changes-list li.is-info {
+  border-left-color: var(--color-online);
+}
+
+.changes-list time {
+  color: var(--color-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.change-kind {
+  padding: 0 5px;
+  border: var(--panel-border);
+  font-size: 10px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.change-kind.is-gridcity {
+  color: var(--color-muted);
+}
+
+.change-detail {
+  grid-column: 1 / -1;
+  color: var(--color-text-bright);
+  overflow-wrap: anywhere;
+}
+
+.changes-panel select {
+  padding: 4px 6px;
+  color: var(--color-text);
+  background: var(--color-base);
+  border: var(--panel-border);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
