@@ -14,6 +14,7 @@ export const THREAT_SOURCES = [
   'wazuh',
   'falco',
   'guardduty',
+  'trivy',
 ] as const;
 export type ThreatSource = (typeof THREAT_SOURCES)[number];
 

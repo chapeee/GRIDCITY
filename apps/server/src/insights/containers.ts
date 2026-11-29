@@ -15,7 +15,7 @@ else
   echo '@@docker ok'
   echo '@@inspect'
   IDS=$($D ps -aq 2>/dev/null)
-  [ -n "$IDS" ] && $D inspect --format '{{.Name}}\t{{.Config.Image}}\t{{.State.Status}}\t{{.RestartCount}}\t{{.State.ExitCode}}\t{{.State.OOMKilled}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}\t{{.HostConfig.RestartPolicy.Name}}\t{{.State.StartedAt}}' $IDS 2>/dev/null
+  [ -n "$IDS" ] && $D inspect --format '{{.Name}}\t{{.Config.Image}}\t{{.State.Status}}\t{{.RestartCount}}\t{{.State.ExitCode}}\t{{.State.OOMKilled}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}\t{{.HostConfig.RestartPolicy.Name}}\t{{.State.StartedAt}}\t{{.Image}}' $IDS 2>/dev/null
   echo '@@stats'
   $D stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' 2>/dev/null
 fi
@@ -38,6 +38,8 @@ export interface ContainerInfo {
   startedAt: number | null;
   cpuPercent: number | null;
   memory: string | null;
+  /** The image id (sha256:…) the container runs; null from older output. */
+  imageId: string | null;
 }
 
 export interface PodProblem {
@@ -73,7 +75,7 @@ export function parseContainers(output: string): ContainerSnapshot | null {
       continue;
     }
     if (section === 'inspect' && line.includes('\t')) {
-      const [name, image, state, restarts, exitCode, oom, health, policy, started] =
+      const [name, image, state, restarts, exitCode, oom, health, policy, started, imageId] =
         line.split('\t');
       const clean = (name ?? '').replace(/^\//, '');
       const startedAt = started ? Date.parse(started) : NaN;
@@ -89,6 +91,7 @@ export function parseContainers(output: string): ContainerSnapshot | null {
         startedAt: Number.isFinite(startedAt) && startedAt > 0 ? startedAt : null,
         cpuPercent: null,
         memory: null,
+        imageId: imageId?.trim() || null,
       });
     } else if (section === 'stats' && line.includes('\t')) {
       const [name, cpu, memory] = line.split('\t');

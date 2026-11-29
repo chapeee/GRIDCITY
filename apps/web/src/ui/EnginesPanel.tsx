@@ -1,6 +1,7 @@
 import type { EngineManifest, EngineRecord, EnginesView, ServerEngines } from '@app/shared';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
+import { imagesApi } from '../data/containers-api';
 import { enginesApi } from '../data/engines-api';
 import { formatDurationShort } from './format';
 import { useNow } from './use-now';
@@ -100,6 +101,7 @@ function EnginesView() {
           can use.
         </p>
       )}
+      {view && !view.demo && <ImageScanSwitch />}
       {view && !view.demo && (
         <label className="alerts-check">
           <input
@@ -137,6 +139,47 @@ function EnginesView() {
         ))}
       </p>
       {shown && <ManifestView manifest={shown} />}
+    </>
+  );
+}
+
+/** Trivy scans images of running containers where it is installed; this switches it off and on. */
+function ImageScanSwitch() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    imagesApi
+      .settings()
+      .then((s) => !cancelled && setEnabled(s.enabled))
+      .catch((reason: Error) => !cancelled && setError(reason.message));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const change = async (next: boolean) => {
+    setError(null);
+    try {
+      setEnabled((await imagesApi.setEnabled(next)).enabled);
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  };
+  if (enabled === null) return error ? <p className="audit-error">{error}</p> : null;
+  return (
+    <>
+      <label className="alerts-check">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => void change(event.target.checked)}
+        />
+        <span>
+          Scan container images for vulnerabilities with Trivy, where it is installed (a couple of
+          images per server every 15 minutes, lowest CPU priority, images never leave the server)
+        </span>
+      </label>
+      {error && <p className="audit-error">{error}</p>}
     </>
   );
 }

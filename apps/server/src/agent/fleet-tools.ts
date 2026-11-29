@@ -23,6 +23,7 @@ import {
   isContainerRef,
   type ContainerAction,
   type ContainerActionResult,
+  type ImageScan,
   type ServerEngines,
 } from '@app/shared';
 import { randomUUID } from 'node:crypto';
@@ -56,6 +57,8 @@ export interface FleetAccess {
   engines?(): ServerEngines[];
   /** The latest container check of a server (real mode), null before the first one. */
   containers?(hostId: string): (ContainerSnapshot & { at: number }) | null;
+  /** The latest vulnerability scan of an image (Trivy), when one was made. */
+  imageScan?(hostId: string, imageId: string): ImageScan | null;
   /** Runs a container action and verifies it (real mode). `by` goes to the audit log. */
   containerAction?(
     hostId: string,
@@ -522,6 +525,9 @@ export class FleetTools {
             cpuPercent: c.cpuPercent,
             memory: c.memory,
             actions: actionsFor(c.state),
+            vulnerabilities: vulnerabilitiesOf(
+              c.imageId ? (fleet.imageScan?.(host.id, c.imageId) ?? null) : null,
+            ),
           })),
         };
       }),
@@ -912,4 +918,23 @@ function headAndTail(text: string): string {
   if (text.length <= OUTPUT_HEAD_CHARS + OUTPUT_TAIL_CHARS) return text;
   const dropped = text.length - OUTPUT_HEAD_CHARS - OUTPUT_TAIL_CHARS;
   return `${text.slice(0, OUTPUT_HEAD_CHARS)}\n… [${dropped} characters cut] …\n${text.slice(-OUTPUT_TAIL_CHARS)}`;
+}
+
+/** A scan's counts for the AI, or why there are none. */
+function vulnerabilitiesOf(scan: ImageScan | null) {
+  if (!scan) return 'not scanned (needs Trivy on the server: see list_engines)';
+  if (scan.error) return `scan failed: ${scan.error}`;
+  return {
+    scannedAt: new Date(scan.scannedAt).toISOString(),
+    critical: scan.counts.CRITICAL,
+    high: scan.counts.HIGH,
+    medium: scan.counts.MEDIUM,
+    low: scan.counts.LOW,
+    withFix: scan.fixable,
+    worst: scan.vulnerabilities
+      .slice(0, 5)
+      .map(
+        (v) => `${v.id} ${v.severity} ${v.pkg} ${v.installed}${v.fixed ? ` -> ${v.fixed}` : ''}`,
+      ),
+  };
 }

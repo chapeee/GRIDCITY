@@ -42,6 +42,7 @@ function setup(verified = true) {
           startedAt: null,
           cpuPercent: 1.5,
           memory: '80MiB / 1GiB',
+          imageId: 'sha256:abc',
         },
       ],
       pods: { total: 0, problems: [] },

@@ -7,10 +7,11 @@ import {
   type ContainerActionResult,
   type ContainerDetails,
   type ContainerLogs,
+  type VulnSeverity,
 } from '@app/shared';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
-import { containersApi } from '../data/containers-api';
+import { containersApi, imagesApi, type ContainerVulnerabilities } from '../data/containers-api';
 import { enginesApi } from '../data/engines-api';
 import { useFleetStore } from '../data/fleet-store';
 import { useServerLink } from '../data/server-link';
@@ -56,7 +57,7 @@ export function ContainerPanel() {
 function ContainerView({ hostId, name }: { hostId: string; name: string }) {
   const live = useServerLink((link) => link.source === 'server');
   const hostName = useFleetStore((store) => store.hosts.find((h) => h.id === hostId)?.name);
-  const [tab, setTab] = useState<'logs' | 'details'>('logs');
+  const [tab, setTab] = useState<'logs' | 'details' | 'vulnerabilities'>('logs');
   const [details, setDetails] = useState<ContainerDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<ContainerAction | null>(null);
@@ -197,9 +198,22 @@ function ContainerView({ hostId, name }: { hostId: string; name: string }) {
             >
               Details
             </button>
+            <button
+              type="button"
+              aria-pressed={tab === 'vulnerabilities'}
+              onClick={() => setTab('vulnerabilities')}
+            >
+              Vulnerabilities
+            </button>
           </span>
           {tab === 'logs' ? (
             <LogsView hostId={hostId} name={name} />
+          ) : tab === 'vulnerabilities' ? (
+            <VulnerabilitiesView
+              hostId={hostId}
+              name={name}
+              canScan={!engines?.checkedAt || hasCapability(engines, 'image.scan')}
+            />
           ) : details ? (
             <DetailsView details={details} />
           ) : null}
@@ -300,6 +314,173 @@ function LogsView({ hostId, name }: { hostId: string; name: string }) {
             {logs.lines.length === 0 ? 'No log lines.' : logs.lines.join('\n')}
           </pre>
         </>
+      )}
+    </div>
+  );
+}
+
+const SEVERITY_ORDER: VulnSeverity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'];
+
+function VulnerabilitiesView({
+  hostId,
+  name,
+  canScan,
+}: {
+  hostId: string;
+  name: string;
+  canScan: boolean;
+}) {
+  const [data, setData] = useState<ContainerVulnerabilities | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'serious' | 'all'>('serious');
+  const [version, setVersion] = useState(0);
+  const [requested, setRequested] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    containersApi
+      .vulnerabilities(hostId, name)
+      .then((d) => {
+        if (cancelled) return;
+        setData(d);
+        setError(null);
+      })
+      .catch((reason: Error) => !cancelled && setError(reason.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [hostId, name, version]);
+
+  const scanNow = async () => {
+    setError(null);
+    try {
+      await imagesApi.scanNow();
+      setRequested(true);
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  };
+
+  const scan = data?.scan ?? null;
+  const rows =
+    scan?.vulnerabilities.filter(
+      (v) => filter === 'all' || v.severity === 'CRITICAL' || v.severity === 'HIGH',
+    ) ?? [];
+
+  return (
+    <div className="container-details">
+      {error && <p className="audit-error">{error}</p>}
+      {!canScan && (
+        <p className="settings-help is-warning">
+          Trivy is not installed on this server, or cannot read its images with this SSH user. See
+          Engines for how to add it (free, Apache-2.0, runs on the server).
+        </p>
+      )}
+      {data && !data.enabled && (
+        <p className="settings-help">Image scanning is switched off (Engines panel).</p>
+      )}
+      {data && canScan && data.enabled && !scan && (
+        <p className="settings-help">
+          Not scanned yet. GRIDCITY scans a couple of images per server every 15 minutes, at the
+          lowest CPU priority.
+        </p>
+      )}
+      {scan?.error && (
+        <p className="settings-help is-warning">
+          The last scan failed ({formatTimestamp(scan.scannedAt)}): {scan.error}. It is retried
+          later.
+        </p>
+      )}
+      {scan && !scan.error && (
+        <>
+          <p className="vuln-summary">
+            {SEVERITY_ORDER.filter((s) => s !== 'UNKNOWN' || scan.counts.UNKNOWN > 0).map((s) => (
+              <span key={s} className={`vuln-count is-${s.toLowerCase()}`}>
+                {scan.counts[s]} {s.toLowerCase()}
+              </span>
+            ))}
+          </p>
+          <p className="alerts-meta">
+            {scan.image} · {scan.os ?? 'unknown OS'} · {scan.fixable} with a fix · scanned{' '}
+            {formatTimestamp(scan.scannedAt)} by {scan.engine} {scan.engineVersion ?? ''}
+          </p>
+        </>
+      )}
+      <div className="logs-options">
+        {scan && !scan.error && (
+          <span className="segmented">
+            <button
+              type="button"
+              aria-pressed={filter === 'serious'}
+              onClick={() => setFilter('serious')}
+            >
+              Critical and high
+            </button>
+            <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
+              All
+            </button>
+          </span>
+        )}
+        {canScan && data?.enabled && (
+          <button type="button" onClick={() => void scanNow()} disabled={requested}>
+            {requested ? 'Scan started' : 'Scan now'}
+          </button>
+        )}
+        <button type="button" onClick={() => setVersion((v) => v + 1)}>
+          Refresh
+        </button>
+      </div>
+      {requested && (
+        <p className="settings-help">
+          Scanning in the background (a large image can take a few minutes the first time, while
+          Trivy downloads its database). Refresh to see the result.
+        </p>
+      )}
+      {scan && !scan.error && rows.length === 0 && (
+        <p className="hud-muted">
+          {filter === 'serious' ? 'No critical or high vulnerabilities.' : 'No vulnerabilities.'}
+        </p>
+      )}
+      {rows.length > 0 && (
+        <table className="engines-table vuln-table">
+          <thead>
+            <tr>
+              <th>Severity</th>
+              <th>Id</th>
+              <th>Package</th>
+              <th>Installed</th>
+              <th>Fixed in</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((v) => (
+              <tr key={`${v.id}-${v.pkg}-${v.target}`}>
+                <td>
+                  <span className={`vuln-count is-${v.severity.toLowerCase()}`}>
+                    {v.severity.toLowerCase()}
+                  </span>
+                </td>
+                <td>
+                  {v.url ? (
+                    <a href={v.url} target="_blank" rel="noreferrer" title={v.title ?? undefined}>
+                      {v.id}
+                    </a>
+                  ) : (
+                    <span title={v.title ?? undefined}>{v.id}</span>
+                  )}
+                </td>
+                <td>{v.pkg}</td>
+                <td className="engines-version">{v.installed}</td>
+                <td className="engines-version">{v.fixed ?? 'no fix yet'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {scan?.truncated && (
+        <p className="settings-help">
+          Showing the worst {scan.vulnerabilities.length}; the counts above cover all of them.
+        </p>
       )}
     </div>
   );

@@ -92,6 +92,8 @@ import { ContainerService } from './containers/service';
 import { registerContainerRoutes } from './containers/routes';
 import { EngineRegistry } from './engines/registry';
 import { registerEngineRoutes } from './engines/routes';
+import { createImageScanProducer } from './scans/image-scan-producer';
+import { registerScanRoutes } from './scans/routes';
 
 /** How often hosts.yaml is checked for changes (polling works on every platform and in Docker). */
 const HOSTS_FILE_POLL_MS = 2000;
@@ -264,6 +266,10 @@ export async function startServer({
   let containers: ReturnType<typeof createContainersProducer> | undefined;
   let costs: ReturnType<typeof createCostsProducer> | undefined;
   let costsStore: ThreatStore | undefined;
+  // Engine registry: which engines each server has and what this SSH user may do with
+  // them (capability discovery, health, last success, circuit breaker). Real data only.
+  let engines: EngineRegistry | null = null;
+  let images: ReturnType<typeof createImageScanProducer> | undefined;
   const hub = new StateHub({
     provider,
     resources: resourceProvider,
@@ -309,9 +315,38 @@ export async function startServer({
       const loaded = await loadResourcesFile(paths.resourcesFile);
       return new Map(loaded.ok ? loaded.config.resources.map((entry) => [entry.id, entry]) : []);
     };
+    const registry = new EngineRegistry({
+      hosts: () => hub.currentProvider.hosts,
+      runnerFor: sshRunner,
+      store: threatStore,
+      audit,
+      log: (message) => console.warn(message),
+    });
+    engines = registry;
+    const trivyOf = (hostId: string) =>
+      registry.server(hostId)?.engines.find((e) => e.engineId === 'trivy');
     threatHub = new ThreatHub({
       store: threatStore,
       producers: [
+        // Container image vulnerabilities, where the registry found Trivy (on by default;
+        // switched in the Engines panel).
+        (images = createImageScanProducer({
+          hosts: () => hub.currentProvider.hosts,
+          runnerFor: sshRunner,
+          snapshot: (hostId) => containers?.snapshot(hostId) ?? null,
+          canScan: (hostId) => registry.has(hostId, 'image.scan'),
+          viaSudo: (hostId) => registry.viaSudo(hostId, 'trivy'),
+          imageSource: (hostId) =>
+            registry
+              .server(hostId)
+              ?.engines.some((e) => e.engineId === 'docker' && e.status === 'active')
+              ? 'docker'
+              : 'podman',
+          trivyVersion: (hostId) => trivyOf(hostId)?.version ?? null,
+          store: threatStore,
+          enabled: () => threatStore.getJson<boolean>('images:enabled') !== false,
+          log: (message) => console.warn(message),
+        })),
         (costs = createCostsProducer({
           enabled: () => threatStore.getJson<boolean>('costs:enabled') === true,
           configs: async () => [...(await loadResourceConfigs()).values()],
@@ -402,18 +437,6 @@ export async function startServer({
     connection: connectionFor,
     hostLabel,
   };
-  // Engine registry: which engines each server has and what this SSH user may do with
-  // them (capability discovery, health, last success, circuit breaker). Real data only.
-  const engines =
-    env.DATA_MODE === 'real'
-      ? new EngineRegistry({
-          hosts: () => hub.currentProvider.hosts,
-          runnerFor: connectionFor,
-          store: costsStore,
-          audit,
-          log: (message) => console.warn(message),
-        })
-      : null;
   engines?.start();
 
   // Container operations (start, stop, restart, pause, logs, inspect) over the SSH
@@ -564,6 +587,7 @@ export async function startServer({
     diagnose: (id) => doctorFor(id),
     containers: (hostId) => containers?.snapshot(hostId) ?? null,
     engines: engines ? () => engines.view() : undefined,
+    imageScan: (hostId, imageId) => images?.scan(hostId, imageId) ?? null,
     containerAction: containerService
       ? (hostId, container, action, by) => containerService.perform(hostId, container, action, by)
       : undefined,
@@ -788,6 +812,19 @@ export async function startServer({
       });
       registerAlertRoutes(instance, { center: alerts, audit, demoMode: env.DATA_MODE === 'demo' });
       registerContainerRoutes(instance, { service: containerService });
+      registerScanRoutes(instance, {
+        scans:
+          images && costsStore
+            ? {
+                scan: (hostId, imageId) => images?.scan(hostId, imageId) ?? null,
+                enabled: () => costsStore?.getJson<boolean>('images:enabled') !== false,
+                setEnabled: (enabled) => costsStore?.setJson('images:enabled', enabled, Date.now()),
+                runNow: () => void threatHub?.runProducer('images'),
+              }
+            : null,
+        containers: (hostId) => containers?.snapshot(hostId) ?? null,
+        audit,
+      });
       registerEngineRoutes(instance, {
         registry: engines,
         hosts: () => hub.currentProvider.hosts,

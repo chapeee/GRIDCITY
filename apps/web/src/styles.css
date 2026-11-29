@@ -4328,3 +4328,48 @@ button:disabled {
 .engines-manifest {
   margin-top: 8px;
 }
+
+/* Image vulnerabilities (Trivy) in the container panel. */
+.vuln-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0 0 6px;
+}
+
+.vuln-count {
+  display: inline-block;
+  padding: 0 6px;
+  border: var(--panel-border);
+  font-size: 11px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.vuln-count.is-critical {
+  color: var(--color-alert);
+  border-color: var(--color-alert);
+}
+
+.vuln-count.is-high {
+  color: var(--color-degraded);
+  border-color: var(--color-degraded);
+}
+
+.vuln-count.is-medium,
+.vuln-count.is-low,
+.vuln-count.is-unknown {
+  color: var(--color-muted);
+}
+
+.vuln-table th {
+  color: var(--color-muted);
+  font-size: 10px;
+  font-weight: normal;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.vuln-table td {
+  overflow-wrap: anywhere;
+}
