@@ -187,6 +187,7 @@ export const DestinationInputSchema = z.discriminatedUnion('kind', [
       .trim()
       .max(500)
       .regex(/^[^\0\r\n]*$/)
+      .refine((p) => !p.split('/').includes('..'), 'the prefix cannot contain ".." segments')
       .default(''),
   }),
   z.strictObject({
@@ -474,6 +475,11 @@ export const RestoreInputSchema = z.strictObject({
   applyDeletions: z.boolean().default(false),
   /** Databases: create the target database when it does not exist. */
   createDatabase: z.boolean().default(true),
+  /**
+   * PostgreSQL: leave out owners and GRANTs (for a server whose roles differ). Off by default, so
+   * the application's database user keeps its access after a recovery.
+   */
+  skipPrivileges: z.boolean().optional(),
   /** Firebird / custom on another server: its password (not saved). */
   targetPassword: z.string().max(1024).optional(),
   /** Encrypted backups: the passphrase, when it is not the one saved with the job. */

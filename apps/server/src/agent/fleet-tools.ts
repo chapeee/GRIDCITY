@@ -60,6 +60,8 @@ export interface FleetAccess {
   containers?(hostId: string): (ContainerSnapshot & { at: number }) | null;
   /** The latest vulnerability scan of an image (Trivy), when one was made. */
   imageScan?(hostId: string, imageId: string): ImageScan | null;
+  /** Whether image scanning is switched on (Settings → Engines). */
+  imageScanning?(): boolean;
   /** Change tracking (real mode): observed and audited changes, newest first. */
   changes?(since: number, until: number, hostId: string | null, limit: number): ChangesView;
   /** Runs a container action and verifies it (real mode). `by` goes to the audit log. */
@@ -572,6 +574,7 @@ export class FleetTools {
             actions: actionsFor(c.state),
             vulnerabilities: vulnerabilitiesOf(
               c.imageId ? (fleet.imageScan?.(host.id, c.imageId) ?? null) : null,
+              fleet.imageScanning?.() ?? true,
             ),
           })),
         };
@@ -966,8 +969,11 @@ function headAndTail(text: string): string {
 }
 
 /** A scan's counts for the AI, or why there are none. */
-function vulnerabilitiesOf(scan: ImageScan | null) {
-  if (!scan) return 'not scanned (needs Trivy on the server: see list_engines)';
+function vulnerabilitiesOf(scan: ImageScan | null, scanningOn: boolean) {
+  if (!scan)
+    return scanningOn
+      ? 'not scanned yet (needs Trivy on the server: see list_engines)'
+      : 'not scanned: image scanning is switched off (Settings → Engines)';
   if (scan.error) return `scan failed: ${scan.error}`;
   return {
     scannedAt: new Date(scan.scannedAt).toISOString(),

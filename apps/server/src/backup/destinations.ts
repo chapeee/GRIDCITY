@@ -12,7 +12,7 @@ import {
 import { Upload } from '@aws-sdk/lib-storage';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, readdir, rename, rm, stat, statfs, unlink } from 'node:fs/promises';
-import { dirname, isAbsolute, join, parse as parsePath, posix, resolve } from 'node:path';
+import { dirname, isAbsolute, join, parse as parsePath, posix, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -82,13 +82,18 @@ function progressTap(onProgress: (bytes: number) => void): Transform {
 
 const PROBE = '.gridcity-write-test';
 
+/** Backup files and their folders are readable by the owner only (they can hold unencrypted dumps). */
+const PRIVATE_FILE = 0o600;
+const PRIVATE_DIR = 0o700;
+
 // ── Local ─────────────────────────────────────────────────────────────────
 
 export function localDestination(basePath: string, homeDir: string): DestinationAdapter {
   const base = resolve(expandHome(basePath, homeDir));
   const full = (key: string) => {
     const path = resolve(base, key);
-    if (!path.startsWith(base)) throw new Error('path escapes the destination folder');
+    if (path !== base && !path.startsWith(base.endsWith(sep) ? base : base + sep))
+      throw new Error('path escapes the destination folder');
     return path;
   };
   return {
@@ -106,12 +111,12 @@ export function localDestination(basePath: string, homeDir: string): Destination
     },
     async upload(localFile, key, onProgress, signal) {
       const target = full(key);
-      await mkdir(dirname(target), { recursive: true });
+      await mkdir(dirname(target), { recursive: true, mode: PRIVATE_DIR });
       const partial = `${target}.partial`;
       await pipeline(
         createReadStream(localFile),
         progressTap(onProgress),
-        createWriteStream(partial),
+        createWriteStream(partial, { mode: PRIVATE_FILE }),
         { signal },
       );
       await rename(partial, target);
@@ -135,10 +140,13 @@ export function localDestination(basePath: string, homeDir: string): Destination
     },
     async writeText(key, text) {
       const target = full(key);
-      await mkdir(dirname(target), { recursive: true });
-      await pipeline(async function* () {
-        yield Buffer.from(text);
-      }, createWriteStream(target));
+      await mkdir(dirname(target), { recursive: true, mode: PRIVATE_DIR });
+      await pipeline(
+        async function* () {
+          yield Buffer.from(text);
+        },
+        createWriteStream(target, { mode: PRIVATE_FILE }),
+      );
     },
     async close() {},
   };
@@ -316,6 +324,20 @@ export async function browseS3(
 const sftpCall = <T>(fn: (cb: (error: Error | null | undefined, value?: T) => void) => void) =>
   new Promise<T>((ok, fail) => fn((error, value) => (error ? fail(error) : ok(value as T))));
 
+/**
+ * ssh2 reports most server-side write errors as the bare SFTP status "Failure" (code 4). The
+ * usual cause while writing a backup is a full disk, so say that.
+ */
+function sftpError(error: unknown): Error {
+  const e = error as Error & { code?: number };
+  if (e instanceof Error && (e.code === 4 || e.message === 'Failure'))
+    return new Error(
+      'the SFTP server refused the write ("Failure"); its disk is most likely full',
+      { cause: error },
+    );
+  return e instanceof Error ? e : new Error(String(error));
+}
+
 async function sftpMkdirp(sftp: SFTPWrapper, path: string): Promise<void> {
   const parts = path.split('/').filter(Boolean);
   let current = path.startsWith('/') ? '' : '.';
@@ -325,7 +347,8 @@ async function sftpMkdirp(sftp: SFTPWrapper, path: string): Promise<void> {
       () => true,
       () => false,
     );
-    if (!exists) await sftpCall<void>((cb) => sftp.mkdir(current, cb as never));
+    if (!exists)
+      await sftpCall<void>((cb) => sftp.mkdir(current, { mode: PRIVATE_DIR }, cb as never));
   }
 }
 
@@ -337,7 +360,8 @@ export function sftpDestination(
   const base = basePath.replace(/\/+$/, '') || '/';
   const full = (key: string) => {
     const path = posix.normalize(posix.join(base, key));
-    if (!path.startsWith(base)) throw new Error('path escapes the destination folder');
+    if (path !== base && !path.startsWith(base === '/' ? '/' : `${base}/`))
+      throw new Error('path escapes the destination folder');
     return path;
   };
   let session: SFTPWrapper | null = null;
@@ -349,6 +373,12 @@ export function sftpDestination(
     session = await connection.sftp();
     session.on('close', () => (session = null));
     return session;
+  };
+  const removePartial = async (key: string) => {
+    const sftp = await open();
+    await sftpCall<void>((cb) => sftp.unlink(`${full(key)}.partial`, cb as never)).catch(
+      () => undefined,
+    );
   };
   const runner = new SshRunner(hostId, deps.hostLabel(hostId), () => deps.connection(hostId));
   return {
@@ -375,23 +405,34 @@ export function sftpDestination(
       const target = full(key);
       await sftpMkdirp(sftp, posix.dirname(target));
       const partial = `${target}.partial`;
-      await new Promise<void>((ok, fail) => {
-        const onAbort = () => {
-          session?.end();
-          fail(new Error('cancelled'));
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
-        sftp.fastPut(
-          localFile,
-          partial,
-          { concurrency: 16, step: (transferred) => onProgress(transferred) },
-          (error) => {
-            signal.removeEventListener('abort', onAbort);
-            if (error) fail(error);
-            else ok();
-          },
-        );
-      });
+      try {
+        await new Promise<void>((ok, fail) => {
+          const onAbort = () => {
+            session?.end();
+            session = null;
+            fail(new Error('cancelled'));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          sftp.fastPut(
+            localFile,
+            partial,
+            {
+              concurrency: 16,
+              mode: PRIVATE_FILE,
+              step: (transferred) => onProgress(transferred),
+            },
+            (error) => {
+              signal.removeEventListener('abort', onAbort);
+              if (error) fail(error);
+              else ok();
+            },
+          );
+        });
+      } catch (error) {
+        // Cancelled or failed: do not leave the half-written ".partial" on the server.
+        await removePartial(key).catch(() => undefined);
+        throw sftpError(error);
+      }
       await sftpCall<void>((cb) => sftp.unlink(target, cb as never)).catch(() => undefined);
       await sftpCall<void>((cb) => sftp.rename(partial, target, cb as never));
     },
@@ -429,20 +470,15 @@ export function sftpDestination(
       const hash = result?.code === 0 ? /^[0-9a-f]{64}/.exec(result.stdout.trim())?.[0] : undefined;
       return hash ?? null;
     },
-    async cleanupPartial(key) {
-      const sftp = await open();
-      await sftpCall<void>((cb) => sftp.unlink(`${full(key)}.partial`, cb as never)).catch(
-        () => undefined,
-      );
-    },
+    cleanupPartial: removePartial,
     async writeText(key, text) {
       const sftp = await open();
       const target = full(key);
       await sftpMkdirp(sftp, posix.dirname(target));
       await new Promise<void>((ok, fail) => {
-        const stream = sftp.createWriteStream(target);
+        const stream = sftp.createWriteStream(target, { mode: PRIVATE_FILE });
         stream.on('close', () => ok());
-        stream.on('error', fail);
+        stream.on('error', (error: Error) => fail(sftpError(error)));
         stream.end(text);
       });
     },

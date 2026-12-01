@@ -1,4 +1,4 @@
-import { lstat, readdir, rm } from 'node:fs/promises';
+import { lstat, readdir, rm, rmdir } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -14,6 +14,7 @@ import {
   type FileIndex,
   type SourceAdapter,
   type SourceContext,
+  toolError,
 } from './types';
 
 /** "node_modules", "*.log", "cache/**": matched against the name and the relative path. */
@@ -34,6 +35,33 @@ export function excludeMatcher(patterns: readonly string[]): (relPath: string) =
   };
 }
 
+/**
+ * `find` tests that skip excluded folders while listing (-prune), so an excluded folder that
+ * cannot be read no longer fails the backup. Only patterns that mean the same in find and in
+ * excludeMatcher become tests; the matcher still filters the listing afterwards.
+ */
+export function findPruneTests(patterns: readonly string[]): string {
+  const tests: string[] = [];
+  for (const pattern of patterns) {
+    if (/[[\]\\]/.test(pattern) || pattern.startsWith('/')) continue;
+    if (!pattern.includes('/')) {
+      tests.push(`-name ${shellQuote(pattern)}`);
+      continue;
+    }
+    const literal = pattern.replace(/\/\*\*$/, '');
+    if (/[*?]/.test(literal) || literal.split('/').includes('..')) continue;
+    // "cache/**" excludes what is inside cache; "a/b" excludes a/b itself and its contents.
+    tests.push(`-path ${shellQuote(`./${literal}${pattern.endsWith('/**') ? '/*' : ''}`)}`);
+  }
+  return tests.length ? `\\( ${tests.join(' -o ')} \\) -prune -o` : '';
+}
+
+/** Deleted paths deepest first, so a folder comes after everything that was inside it. */
+export function deletionOrder(paths: readonly string[]): string[] {
+  const depth = (p: string) => p.split('/').length;
+  return [...paths].sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
 /** What changed against the base index (incremental: previous backup; differential: last full). */
 export function diffIndex(
   current: FileIndex,
@@ -41,10 +69,13 @@ export function diffIndex(
 ): { include: string[]; deleted: string[] } {
   if (!base) return { include: Object.keys(current).sort(), deleted: [] };
   const include: string[] = [];
-  for (const [path, [size, mtime, type]] of Object.entries(current)) {
+  for (const [path, [size, mtime, type, meta]] of Object.entries(current)) {
     const before = base[path];
     if (!before || before[2] !== type) include.push(path);
     else if (type !== 'd' && (before[0] !== size || before[1] !== mtime)) include.push(path);
+    // chmod/chown change neither size nor mtime, but must reach the restore (a key made private).
+    else if (meta !== undefined && before[3] !== undefined && before[3] !== meta)
+      include.push(path);
   }
   const deleted = Object.keys(base).filter((path) => !(path in current));
   return { include: include.sort(), deleted: deleted.sort() };
@@ -71,28 +102,32 @@ async function walkLocal(
       if (excluded(rel)) continue;
       const info = await lstat(full).catch(() => null);
       if (!info) continue;
-      if (info.isSymbolicLink()) index[rel] = [0, Math.floor(info.mtimeMs), 'l'];
+      const meta = `${(info.mode & 0o7777).toString(8)}:${info.uid}:${info.gid}`;
+      if (info.isSymbolicLink()) index[rel] = [0, Math.floor(info.mtimeMs), 'l', meta];
       else if (info.isDirectory()) {
-        index[rel] = [0, Math.floor(info.mtimeMs), 'd'];
+        index[rel] = [0, Math.floor(info.mtimeMs), 'd', meta];
         await visit(full);
-      } else if (info.isFile()) index[rel] = [info.size, Math.floor(info.mtimeMs), 'f'];
+      } else if (info.isFile()) index[rel] = [info.size, Math.floor(info.mtimeMs), 'f', meta];
     }
   };
   await visit(root);
   return index;
 }
 
-/** GNU find on the server: type, size, mtime, path (NUL-separated). */
+/** The `find -printf` format parseFindOutput reads (escapes are find's, not JavaScript's). */
+export const FIND_FORMAT = String.raw`%y\t%s\t%T@\t%m:%U:%G\t%P\0`;
+
+/** GNU find on the server: type, size, mtime, mode:uid:gid, path (NUL-separated). */
 export function parseFindOutput(output: string): FileIndex {
   const index: FileIndex = {};
   for (const record of output.split('\0')) {
     if (!record) continue;
-    const [type, size, mtime, ...rest] = record.split('\t');
+    const [type, size, mtime, meta, ...rest] = record.split('\t');
     const path = rest.join('\t');
     if (!path) continue;
     const t = type === 'd' ? 'd' : type === 'l' ? 'l' : type === 'f' ? 'f' : null;
     if (!t) continue;
-    index[path] = [t === 'f' ? Number(size) : 0, Math.floor(Number(mtime) * 1000), t];
+    index[path] = [t === 'f' ? Number(size) : 0, Math.floor(Number(mtime) * 1000), t, meta!];
   }
   return index;
 }
@@ -146,12 +181,22 @@ export const filesAdapter: SourceAdapter = {
         [
           'sh',
           '-c',
-          `cd ${shellQuote(root)} && find . -xdev -mindepth 1 \\( -type f -o -type d -o -type l \\) -printf '%y\\t%s\\t%T@\\t%P\\0'`,
+          `cd ${shellQuote(root)} && find . -xdev -mindepth 1 ${findPruneTests(context.source.exclude)} \\( -type f -o -type d -o -type l \\) -printf '${FIND_FORMAT}'`,
         ],
         { timeoutMs: 10 * 60_000, maxBytes: 256 * 1024 * 1024 },
       );
-      if (listing.code !== 0)
+      if (listing.code !== 0) {
+        const denied = [...listing.stderr.matchAll(/find: ['‘]?\.\/(.+?)['’]?: Permission denied/g)]
+          .map((m) => m[1]!)
+          .slice(0, 5);
+        if (denied.length > 0) {
+          const them = denied.length === 1 ? 'it' : 'them';
+          throw new Error(
+            `${context.runner.label} cannot read ${denied.join(', ')} in ${root} (permission denied). Exclude ${them}, or connect as a user that can read ${them} (root, or a sudo-capable user).`,
+          );
+        }
         throw new Error(`listing ${root} failed: ${listing.stderr.trim().slice(-300)}`);
+      }
       index = Object.fromEntries(
         Object.entries(parseFindOutput(listing.stdout)).filter(([p]) => !excluded(p)),
       );
@@ -240,8 +285,7 @@ export const filesAdapter: SourceAdapter = {
         // GNU tar exits 1 when a file changed while being read: kept, with a warning.
         if (code === 1)
           context.log('warn', `tar: ${stderr.trim().split('\n').slice(-3).join(' · ')}`);
-        else if (code !== 0)
-          throw new Error(`tar failed (exit ${code}): ${stderr.trim().slice(-300)}`);
+        else if (code !== 0) throw new Error(toolError('tar', code, stderr));
       });
       return {
         stream: proc.stdout,
@@ -297,27 +341,45 @@ export const filesAdapter: SourceAdapter = {
     }
     const deleted = context.manifest.deleted ?? [];
     if (context.applyDeletions && deleted.length > 0) {
-      const safe = deleted.filter((p) => !p.split('/').includes('..') && !isAbsolute(p));
+      // Deepest first, so a deleted folder is already empty when its turn comes. Folders are only
+      // removed when empty (rmdir): anything the backups never held (excluded files) is kept.
+      const safe = deletionOrder(
+        deleted.filter((p) => p && !p.split('/').includes('..') && !isAbsolute(p)),
+      );
+      let kept = 0;
       if (context.runner.isLocal) {
         for (const rel of safe) {
           const full = resolve(root, rel);
-          if (full.startsWith(root))
-            await rm(full, { force: true, recursive: false }).catch(() => undefined);
+          if (full === root || !full.startsWith(root.endsWith(sep) ? root : root + sep)) continue;
+          const info = await lstat(full).catch(() => null);
+          if (!info) continue;
+          if (info.isDirectory()) await rmdir(full).catch(() => kept++);
+          else await rm(full, { force: true });
         }
       } else {
+        const script =
+          'rc=0; for p; do ' +
+          'if [ -d "$p" ] && [ ! -L "$p" ]; then rmdir -- "$p" 2>/dev/null || echo kept; ' +
+          'else rm -f -- "$p" || rc=1; fi; done; exit $rc';
         const proc = await context.runner.spawn([
           'sh',
           '-c',
-          `cd ${shellQuote(root)} && xargs -0 rm -f --`,
+          `cd ${shellQuote(root)} && xargs -0 sh -c ${shellQuote(script)} sh`,
         ]);
-        await intoProcess(
+        const out = await intoProcess(
           proc,
           Readable.from([Buffer.from(safe.join('\0') + '\0')]),
           'removing deleted files',
           context.signal,
         );
+        kept = out.split('\n').filter((l) => l === 'kept').length;
       }
-      context.log('info', `Removed ${safe.length} file(s) deleted before this backup`);
+      context.log('info', `Removed ${safe.length - kept} path(s) deleted before this backup`);
+      if (kept > 0)
+        context.log(
+          'warn',
+          `Kept ${kept} deleted folder(s) that still hold files the backup does not cover`,
+        );
     }
   },
   async check(context) {
