@@ -18,9 +18,10 @@ import { DestinationInputSchema, type BackupEvent } from '@app/shared';
 import { openDatabase } from '../storage/database';
 import { AuditLog } from '../storage/audit-log';
 import { describeCron, nextCronTime, validateCron } from './cron';
+import { samePlace } from './discovery';
 import { BackupEngine, mergeTarget } from './engine';
 import { selectExpired } from './retention';
-import { shellQuote } from './runner';
+import { LocalRunner, shellQuote } from './runner';
 import {
   deletionOrder,
   diffIndex,
@@ -434,5 +435,73 @@ describe('BackupEngine (files → local destination)', () => {
     expect(existsSync(join(root, 'staging', 'run_x.part'))).toBe(false);
     engine.stop();
     db.close();
+  });
+});
+
+describe('discover: covered', () => {
+  const job = (source: Record<string, unknown>) =>
+    ({ kind: 'mssql', exclude: [], tool: { runner: 'local', mode: 'native' }, ...source }) as never;
+  it('matches a connected database however the job reaches it', () => {
+    // The Discover item of a connection has no container; the job runs in one.
+    expect(
+      samePlace(
+        { kind: 'mssql', resourceId: 'mssql', tool: { runner: 'local', mode: 'docker-exec' } },
+        job({
+          resourceId: 'mssql',
+          tool: { runner: 'local', mode: 'docker-exec', container: 'db' },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      samePlace(
+        { kind: 'mssql', resourceId: 'other', tool: { runner: 'local', mode: 'docker-exec' } },
+        job({ resourceId: 'mssql' }),
+      ),
+    ).toBe(false);
+  });
+  it('still tells folders on different servers apart', () => {
+    const folder = (runner: string) =>
+      ({ kind: 'files', path: '/etc', tool: { runner, mode: 'native' } }) as const;
+    expect(samePlace(folder('a'), job(folder('a')))).toBe(true);
+    expect(samePlace(folder('a'), job(folder('b')))).toBe(false);
+  });
+});
+
+describe('restore space check', () => {
+  const engineFor = (root: string) => {
+    const db = openDatabase(':memory:');
+    return new BackupEngine({
+      store: new BackupStore(db),
+      vault: memoryVault(),
+      audit: new AuditLog(db),
+      notifier: { send: () => [] },
+      appVersion: '1.2.0',
+      stagingDir: join(root, 'staging'),
+      context: { env: {}, homeDir: root, appName: 't', now: Date.now },
+      resources: async () => new Map(),
+      connection: () => undefined,
+      hostLabel: (i) => i,
+      hostExists: () => false,
+      emit: () => undefined,
+    });
+  };
+  it('refuses a restore larger than the free space, before touching the target', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gc-space-'));
+    dirs.push(root);
+    const target = join(root, 'missing', 'restore');
+    const source = {
+      kind: 'files',
+      path: target,
+      exclude: [],
+      tool: { runner: 'local', mode: 'native' },
+    } as never;
+    const engine = engineFor(root);
+    await expect(
+      engine.checkRestoreSpace(source, new LocalRunner(), 2 ** 60, () => undefined),
+    ).rejects.toThrow(/not enough space on this machine.*Nothing was changed/);
+    expect(existsSync(target)).toBe(false);
+    await expect(
+      engine.checkRestoreSpace(source, new LocalRunner(), 1024, () => undefined),
+    ).resolves.toBeUndefined();
   });
 });
