@@ -452,7 +452,13 @@ export function JobEditor({
       source.dockerName ||
       source.path ||
       '';
-    return `${label}${what ? ` · ${what}` : ''}`.slice(0, 80);
+    // The same folder on several servers ("/etc") must not give jobs with the same name.
+    const host =
+      !source.resourceId && source.tool.runner !== 'local'
+        ? options?.hosts.find((h) => h.id === source.tool.runner)?.name
+        : undefined;
+    const place = host && what ? `${host}:${what}` : what;
+    return `${label}${place ? ` · ${place}` : ''}`.slice(0, 80);
   };
 
   const runnerSelect = (label: string, hint: string) => (

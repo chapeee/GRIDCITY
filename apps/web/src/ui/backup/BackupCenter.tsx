@@ -228,7 +228,11 @@ function Dashboard({ go }: { go: (tab: BackupTab) => void }) {
       </div>
       <section className="bk-panel-block">
         <h3>Active</h3>
-        {active.length === 0 && <p className="bk-muted">Nothing running.</p>}
+        {active.length === 0 && (
+          <p className="bk-muted">
+            {finished.length > 0 ? 'Nothing running now. Just finished:' : 'Nothing running.'}
+          </p>
+        )}
         {active.map((op) => (
           <OperationCard key={op.id} op={op} />
         ))}
