@@ -30,6 +30,17 @@ import { BackupEngine } from './engine';
 import { BackupStore } from './store';
 
 const enabled = process.env.BACKUP_TESTS === '1';
+/**
+ * Ports of the test services (scripts/connectors-test). Override them when another project on
+ * this machine already uses the defaults, so the test never reaches someone else's database.
+ */
+const port = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
+const PG_PORT = port('BACKUP_TEST_PG_PORT', 15432);
+const MYSQL_PORT = port('BACKUP_TEST_MYSQL_PORT', 13306);
+const REDIS_PORT = port('BACKUP_TEST_REDIS_PORT', 16379);
+const MSSQL_PORT = port('BACKUP_TEST_MSSQL_PORT', 11433);
+const MINIO_PORT = port('BACKUP_TEST_MINIO_PORT', 19000);
+const MONGO_PORT = port('BACKUP_TEST_MONGO_PORT', 27018);
 const env = {
   PG_ROOT: 'test-root',
   MYSQL_ROOT: 'test-root',
@@ -60,7 +71,7 @@ const resourceList: ResourceConfig[] = [
     kind: 'postgres',
     id: 'pg',
     host: '127.0.0.1',
-    port: 15432,
+    port: PG_PORT,
     user: 'postgres',
     passwordEnv: 'PG_ROOT',
     database: 'postgres',
@@ -69,7 +80,7 @@ const resourceList: ResourceConfig[] = [
     kind: 'mysql',
     id: 'my',
     host: '127.0.0.1',
-    port: 13306,
+    port: MYSQL_PORT,
     user: 'root',
     passwordEnv: 'MYSQL_ROOT',
     database: 'shop',
@@ -77,15 +88,15 @@ const resourceList: ResourceConfig[] = [
   {
     kind: 'mongodb',
     id: 'mongo',
-    url: 'mongodb://root@127.0.0.1:27018/?authSource=admin',
+    url: `mongodb://root@127.0.0.1:${MONGO_PORT}/?authSource=admin`,
     passwordEnv: 'MONGO_ROOT',
   },
-  { kind: 'redis', id: 'redis', host: '127.0.0.1', port: 16379, passwordEnv: 'REDIS_ROOT' },
+  { kind: 'redis', id: 'redis', host: '127.0.0.1', port: REDIS_PORT, passwordEnv: 'REDIS_ROOT' },
   {
     kind: 's3',
     id: 'minio',
     provider: 'minio',
-    endpoint: 'http://127.0.0.1:19000',
+    endpoint: `http://127.0.0.1:${MINIO_PORT}`,
     region: 'us-east-1',
     accessKeyIdEnv: 'MINIO_KEY',
     secretAccessKeyEnv: 'MINIO_SECRET',
@@ -169,7 +180,7 @@ describe.skipIf(!enabled)('backup & restore against real services', () => {
     });
 
     const s3 = new S3Client({
-      endpoint: 'http://127.0.0.1:19000',
+      endpoint: `http://127.0.0.1:${MINIO_PORT}`,
       region: 'us-east-1',
       forcePathStyle: true,
       credentials: { accessKeyId: env.MINIO_KEY, secretAccessKey: env.MINIO_SECRET },
@@ -296,7 +307,7 @@ describe.skipIf(!enabled)('backup & restore against real services', () => {
     );
     const client = new pg.Client({
       host: '127.0.0.1',
-      port: 15432,
+      port: PG_PORT,
       user: 'postgres',
       password: env.PG_ROOT,
       database: 'restored_pg',
@@ -321,7 +332,7 @@ describe.skipIf(!enabled)('backup & restore against real services', () => {
     );
     const conn = await mysql.createConnection({
       host: '127.0.0.1',
-      port: 13306,
+      port: MYSQL_PORT,
       user: 'root',
       password: env.MYSQL_ROOT,
     });
@@ -353,7 +364,9 @@ describe.skipIf(!enabled)('backup & restore against real services', () => {
       },
       { database: 'events_tool' },
     );
-    const client = new MongoClient('mongodb://root:test-root@127.0.0.1:27018/?authSource=admin');
+    const client = new MongoClient(
+      `mongodb://root:test-root@127.0.0.1:${MONGO_PORT}/?authSource=admin`,
+    );
     await client.connect();
     const a = await client
       .db('events_driver')
@@ -368,7 +381,7 @@ describe.skipIf(!enabled)('backup & restore against real services', () => {
   }, 300_000);
 
   it('Redis: DUMP records restored after the keys are gone (binary values and TTLs kept)', async () => {
-    const redis = new Redis({ host: '127.0.0.1', port: 16379, password: env.REDIS_ROOT });
+    const redis = new Redis({ host: '127.0.0.1', port: REDIS_PORT, password: env.REDIS_ROOT });
     await redis.select(3);
     await redis.flushdb();
     await redis.set('greeting', 'hello');
@@ -502,7 +515,7 @@ describe.skipIf(!enabled)('backup & restore against real services', () => {
         kind: 'mssql',
         id: 'erp',
         host: '127.0.0.1',
-        port: 11433,
+        port: MSSQL_PORT,
         user: 'sa',
         passwordEnv: 'MSSQL_SA',
         database: 'master',
@@ -513,7 +526,7 @@ describe.skipIf(!enabled)('backup & restore against real services', () => {
       const mssql = (await import('mssql')).default;
       const pool = await new mssql.ConnectionPool({
         server: '127.0.0.1',
-        port: 11433,
+        port: MSSQL_PORT,
         user: 'sa',
         password: 'Test-root-1234',
         database: 'master',

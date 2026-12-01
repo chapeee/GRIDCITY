@@ -184,8 +184,7 @@ export const postgresAdapter: SourceAdapter = {
         database,
         '--clean',
         '--if-exists',
-        '--no-owner',
-        '--no-acl',
+        ...(context.skipPrivileges ? ['--no-owner', '--no-acl'] : []),
         '--no-password',
       ],
       Object.keys(env),
@@ -193,9 +192,24 @@ export const postgresAdapter: SourceAdapter = {
       context.runner,
       DEFAULT_IMAGES.postgres!,
     );
-    context.log('info', `Running pg_restore into "${database}" (existing objects are replaced)`);
+    context.log(
+      'info',
+      `Running pg_restore into "${database}" (existing objects are replaced; ${
+        context.skipPrivileges ? 'without owners and grants' : 'owners and grants kept'
+      })`,
+    );
     const proc = await context.runner.spawn(argv, env);
-    await intoProcess(proc, input, 'pg_restore', context.signal);
+    try {
+      await intoProcess(proc, input, 'pg_restore', context.signal);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!context.skipPrivileges && /role "[^"]+" does not exist/i.test(message))
+        throw new Error(
+          `${message}. The backup refers to database users this server does not have: create them, or restore again with "Skip owners and grants".`,
+          { cause: error },
+        );
+      throw error;
+    }
   },
   async check(context) {
     const config = asKind(context.resource, 'postgres')!;
@@ -351,6 +365,14 @@ export const mysqlAdapter: SourceAdapter = {
     const database = context.source.database || config.database;
     const conn = await myAdmin(context, config);
     try {
+      if (database) {
+        const [found] = await conn.query(
+          'SELECT 1 FROM information_schema.schemata WHERE schema_name = ?',
+          [database],
+        );
+        if ((found as unknown[]).length === 0)
+          throw new Error(`Unknown database "${database}": it does not exist on this server`);
+      }
       const [rows] = await conn.query(
         database
           ? 'SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = ?'

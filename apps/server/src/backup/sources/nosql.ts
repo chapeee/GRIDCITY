@@ -1,5 +1,5 @@
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdtemp, rename, rm, stat } from 'node:fs/promises';
+import { chmod, chown, mkdtemp, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
@@ -556,6 +556,12 @@ export const sqliteAdapter: SourceAdapter = {
     if (context.runner.isLocal) {
       const partial = `${path}.gridcity-partial`;
       await pipeline(input, createWriteStream(partial));
+      // Keep the old file's owner and mode (POSIX; best effort).
+      const before = await stat(path).catch(() => null);
+      if (before && process.platform !== 'win32') {
+        await chmod(partial, before.mode & 0o7777).catch(() => undefined);
+        await chown(partial, before.uid, before.gid).catch(() => undefined);
+      }
       // Never delete the current file: it is kept next to the restored one.
       for (const suffix of ['', '-wal', '-shm', '-journal']) {
         if (existsSync(path + suffix)) {
@@ -574,6 +580,11 @@ export const sqliteAdapter: SourceAdapter = {
       'set -e',
       `mkdir -p ${shellQuote(dirname(path))}`,
       `cat > ${q}.gridcity-partial`,
+      // The restored file keeps the old file's owner and mode (or the folder's owner when there
+      // is no old file), so an app running as another user can still write its database.
+      `ref=${q}; [ -e "$ref" ] || ref=${shellQuote(dirname(path))}`,
+      `chown --reference="$ref" ${q}.gridcity-partial 2>/dev/null || true`,
+      `[ -e ${q} ] && chmod --reference=${q} ${q}.gridcity-partial 2>/dev/null || true`,
       `for s in '' -wal -shm -journal; do if [ -e ${q}"$s" ]; then mv ${q}"$s" ${q}.pre-restore-${stamp}"$s"; fi; done`,
       `mv ${q}.gridcity-partial ${q}`,
     ].join('\n');

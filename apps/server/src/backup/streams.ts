@@ -14,7 +14,7 @@ import type { Compression } from '@app/shared';
  * Backup file format (documented in docs/BACKUPS.md):
  *
  *   [compressed payload]                       when not encrypted
- *   "GCBK" 0x01 log2N r p salt(16) iv(12)      37-byte header, when encrypted
+ *   "GCBK" 0x01 log2N r p salt(16) iv(12)      36-byte header, when encrypted
  *   AES-256-GCM ciphertext of the compressed payload
  *   GCM tag (16)
  *

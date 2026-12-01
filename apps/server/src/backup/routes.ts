@@ -512,11 +512,19 @@ export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDeps
       } catch (error) {
         return { ok: false, message: errorMessage(error) };
       }
+      // The tool being installed is not enough: the folder, file or database must exist too.
+      let note: string | null;
+      try {
+        note = await r.engine.probeTarget(source);
+      } catch (error) {
+        return { ok: false, message: errorMessage(error) };
+      }
+      const withNote = (message: string) => (note ? `${message} · ${note}` : message);
       const probe = toolProbe(source);
       if (!probe)
         return {
           ok: true,
-          message: 'Ready: GRIDCITY reads it with its own driver and your saved login',
+          message: withNote('Ready: GRIDCITY reads it with its own driver and your saved login'),
         };
       try {
         const result = await runToEnd(runner, probe, { timeoutMs: 120_000 });
@@ -528,7 +536,7 @@ export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDeps
           };
         }
         return result.code === 0
-          ? { ok: true, message: `Ready on ${runner.label}: ${first}` }
+          ? { ok: true, message: withNote(`Ready on ${runner.label}: ${first}`) }
           : {
               ok: false,
               message: `${probe[0] === 'docker' ? 'Docker' : probe[0]} on ${runner.label}: ${first || `exit ${result.code}`}`,

@@ -1,6 +1,7 @@
 import type { SourceConfig } from '@app/shared';
 import { useEffect, useState } from 'react';
 import { backupApi, type BackupOptions, type RestorePlan } from '../../data/backup-api';
+import { useUiStore } from '../ui-store';
 import { Empty, Field, formatBytes, formatDate, formatWhen, StatusBadge, useLoad } from './shared';
 
 /**
@@ -19,8 +20,15 @@ export function RestoreTab({
 }) {
   const runs = useLoad(() => backupApi.runs({ limit: 200 }));
   const restores = useLoad(() => backupApi.restores());
-  const usable = runs.data?.filter((r) => r.status === 'success' || r.status === 'partial') ?? [];
+  const usable = (
+    runs.data?.filter((r) => r.status === 'success' || r.status === 'partial') ?? []
+  ).sort((a, b) => b.startedAt - a.startedAt);
   const run = usable.find((r) => r.id === runId) ?? null;
+  // Most restores want the newest backup: start with it selected (one click less).
+  const newest = usable[0]?.id ?? null;
+  useEffect(() => {
+    if (!runId && newest) setRunId(newest);
+  }, [runId, newest, setRunId]);
 
   return (
     <section className="bk-section">
@@ -94,6 +102,7 @@ function RestoreForm({
   const [confirm, setConfirm] = useState('');
   const [applyDeletions, setApplyDeletions] = useState(false);
   const [createDatabase, setCreateDatabase] = useState(true);
+  const [skipPrivileges, setSkipPrivileges] = useState(false);
   const [passphrase, setPassphrase] = useState('');
   const [targetPassword, setTargetPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -124,6 +133,8 @@ function RestoreForm({
     setConfirm('');
   };
   const isDb = ['postgres', 'mysql', 'mongodb', 'redis', 'mssql', 'sqlite'].includes(sourceKind);
+  const canStart =
+    !busy && plan !== null && confirm.trim() === plan.label && plan.problems.length === 0;
   const original = detail.data?.manifest?.source.details ?? {};
 
   const start = async () => {
@@ -136,15 +147,19 @@ function RestoreForm({
         confirm,
         applyDeletions,
         createDatabase,
+        ...(sourceKind === 'postgres' && skipPrivileges ? { skipPrivileges } : {}),
         ...(passphrase ? { passphrase } : {}),
         ...(targetPassword ? { targetPassword } : {}),
       });
-      setResult({
-        ok: true,
-        text: 'Restore started. Every file is downloaded and checked first; follow the progress on the dashboard.',
-      });
       setConfirm('');
       onStarted();
+      useUiStore
+        .getState()
+        .showNotice(
+          'Restore started. Every file is downloaded and checked before anything changes.',
+        );
+      // Show the live progress right away.
+      useUiStore.getState().openBackups('dashboard');
     } catch (e) {
       setResult({ ok: false, text: (e as Error).message });
     } finally {
@@ -287,6 +302,16 @@ function RestoreForm({
             Create the database if it does not exist
           </label>
         )}
+        {sourceKind === 'postgres' && (
+          <label className="bk-check">
+            <input
+              type="checkbox"
+              checked={skipPrivileges}
+              onChange={(e) => setSkipPrivileges(e.target.checked)}
+            />{' '}
+            Skip owners and grants (only when this server lacks the backup&apos;s database users)
+          </label>
+        )}
       </div>
       {plan?.encrypted && (
         <Field
@@ -304,6 +329,7 @@ function RestoreForm({
 
       <h3>3 · Check and confirm</h3>
       {planError && <p className="bk-error">{planError}</p>}
+      {!plan && !planError && <p className="bk-muted">Checking the backup…</p>}
       {plan && (
         <>
           <ol className="bk-plan">
@@ -334,13 +360,16 @@ function RestoreForm({
             <input
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && canStart) void start();
+              }}
               aria-label="Type the target name to confirm"
               placeholder={plan.label}
             />
             <button
               type="button"
               className="is-danger"
-              disabled={busy || confirm.trim() !== plan.label || plan.problems.length > 0}
+              disabled={!canStart}
               onClick={() => void start()}
             >
               {busy ? 'Starting…' : 'Restore now'}

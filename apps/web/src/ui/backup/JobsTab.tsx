@@ -8,7 +8,7 @@ import {
   type SourceConfig,
   type ToolMode,
 } from '@app/shared';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { backupApi, type BackupOptions, type JobWithText } from '../../data/backup-api';
 import { useUiStore } from '../ui-store';
 import {
@@ -70,7 +70,9 @@ export function JobsTab({
     setBusy(job.id);
     try {
       await backupApi.runJob(job.id, type);
-      setMessage({ ok: true, text: `${job.name}: backup started. Follow it on the dashboard.` });
+      useUiStore.getState().showNotice(`${job.name}: backup started.`);
+      // Straight to the live progress instead of telling the user where to look.
+      useUiStore.getState().openBackups('dashboard');
     } catch (e) {
       setMessage({ ok: false, text: `${job.name}: ${(e as Error).message}` });
     } finally {
@@ -100,9 +102,10 @@ export function JobsTab({
         reloadOptions={reloadOptions}
         initial={editing === 'new' ? null : editing}
         draft={editing === 'new' ? draft : null}
-        onDone={() => {
+        onDone={(started) => {
           setEditing(null);
           clearDraft();
+          if (started) return useUiStore.getState().openBackups('dashboard');
           reload();
           destinations.reload();
         }}
@@ -238,6 +241,12 @@ function numberOrUndefined(value: string): number | undefined {
   return value.trim() === '' || !Number.isFinite(n) || n < 1 ? undefined : Math.floor(n);
 }
 
+/** A next step when the check failed because the backup tool is not installed. */
+function toolHint(message: string): string {
+  if (!/not installed|command not found|not on PATH/i.test(message)) return '';
+  return `${/[.!?]$/.test(message.trim()) ? '' : '.'} Pick another option under "How the backup is taken", or install the tool.`;
+}
+
 export function JobEditor({
   options,
   reloadOptions,
@@ -250,7 +259,8 @@ export function JobEditor({
   reloadOptions: () => void;
   initial: JobWithText | null;
   draft: Partial<SourceConfig> | null;
-  onDone: () => void;
+  /** `started` is true when the job was saved and its first backup started. */
+  onDone: (started?: boolean) => void;
   onCancel: () => void;
 }) {
   useOptionsRefresh(reloadOptions);
@@ -266,7 +276,15 @@ export function JobEditor({
       } as SourceConfig),
   );
   const [name, setName] = useState(initial?.name ?? '');
-  const [destinationIds, setDestinationIds] = useState<string[]>(initial?.destinationIds ?? []);
+  // null = the user has not chosen yet. A new job with only one place to store backups then
+  // uses it, so the user does not have to tick it.
+  const [pickedDestinations, setPickedDestinations] = useState<string[] | null>(
+    initial?.destinationIds ?? null,
+  );
+  const onlyDestination = destinations.data?.length === 1 ? destinations.data[0]!.id : null;
+  const destinationIds = pickedDestinations ?? (onlyDestination ? [onlyDestination] : []);
+  const setDestinationIds = (update: string[] | ((ids: string[]) => string[])) =>
+    setPickedDestinations(typeof update === 'function' ? update(destinationIds) : update);
   const [addingDestination, setAddingDestination] = useState(false);
   const [schedule, setSchedule] = useState<string | null>(initial ? initial.schedule : '0 2 * * *');
   const [scheduleEnabled, setScheduleEnabled] = useState(initial?.scheduleEnabled ?? true);
@@ -292,6 +310,27 @@ export function JobEditor({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // No destination yet: one click makes the suggested local folder and selects it.
+  const addLocalFolder = async () => {
+    if (!options) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { id } = await backupApi.saveDestination(null, {
+        kind: 'local',
+        name: 'Local folder',
+        path: options.defaultLocalDir,
+      });
+      setDestinationIds([id]);
+      destinations.reload();
+      reloadOptions();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const caps = options?.capabilities[source.kind];
   const resources = options?.resources.filter((r) => r.kind === source.kind) ?? [];
   const isDb = DB_KINDS.includes(source.kind);
@@ -309,20 +348,50 @@ export function JobEditor({
   };
   const isPreset = SCHEDULE_PRESETS.some((p) => p.cron === schedule);
 
-  const testSource = async () => {
-    setBusy(true);
-    setSourceStatus(
-      await backupApi.testSource(source).catch((e: Error) => ({ ok: false, message: e.message })),
-    );
-    setBusy(false);
+  // The source is checked when the form opens and again shortly after it changes, so the
+  // user sees a missing tool or a bad login without clicking "Test source". Only the
+  // newest check may set the status: an older one that answers late is ignored.
+  const [testing, setTesting] = useState(false);
+  const testSeq = useRef(0);
+  const checkSource = async (s: SourceConfig) => {
+    const seq = ++testSeq.current;
+    setTesting(true);
+    const result = await backupApi
+      .testSource(s)
+      .catch((e: Error) => ({ ok: false, message: e.message }));
+    if (seq === testSeq.current) {
+      setSourceStatus(result);
+      setTesting(false);
+    }
+    return result;
   };
+  const firstCheck = useRef(true);
+  useEffect(() => {
+    testSeq.current++;
+    const delay = firstCheck.current ? 0 : 800;
+    firstCheck.current = false;
+    const timer = setTimeout(() => void checkSource(source), delay);
+    return () => clearTimeout(timer);
+  }, [source]);
 
-  const save = async () => {
+  const save = async (runNow = false) => {
     setError(null);
     if (encrypt && passphrase !== passphrase2)
       return setError('The two passphrases are not the same.');
     if (encrypt && !initial?.hasPassphrase && passphrase.length < 8)
       return setError('The passphrase needs at least 8 characters.');
+    setBusy(true);
+    // Check the source as it is now: the last status may predate an edit (the check is debounced).
+    const checked = await checkSource(source);
+    setBusy(false);
+    if (
+      !checked.ok &&
+      !window.confirm(
+        `The source check failed: ${checked.message}${toolHint(checked.message)}\n\n` +
+          `Save the job anyway? Its backups will fail until this is fixed.`,
+      )
+    )
+      return;
     const input: JobInput = {
       name: name.trim() || defaultName(),
       source,
@@ -346,9 +415,28 @@ export function JobEditor({
     };
     setBusy(true);
     try {
-      await backupApi.saveJob(initial?.id ?? null, input);
-      useUiStore.getState().showNotice(`Backup job "${input.name}" saved.`);
-      onDone();
+      const job = await backupApi.saveJob(initial?.id ?? null, input);
+      if (runNow) {
+        // The job is saved either way; a failed start must not leave the form open (a second
+        // click would create a duplicate job).
+        const started = await backupApi.runJob(job.id).then(
+          () => true,
+          (e: Error) => (
+            useUiStore
+              .getState()
+              .showNotice(`Job saved, but the backup did not start: ${e.message}`),
+            false
+          ),
+        );
+        if (started)
+          useUiStore
+            .getState()
+            .showNotice(`Backup job "${input.name}" saved; first backup started.`);
+        return onDone(started);
+      } else {
+        useUiStore.getState().showNotice(`Backup job "${input.name}" saved.`);
+      }
+      onDone(runNow);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -640,14 +728,19 @@ export function JobEditor({
           </div>
         )}
         <div className="bk-actions">
-          <button type="button" disabled={busy} onClick={() => void testSource()}>
+          <button type="button" disabled={busy || testing} onClick={() => void checkSource(source)}>
             Test source
           </button>
-          {sourceStatus && (
-            <span className={sourceStatus.ok ? 'bk-ok' : 'bk-error'}>
-              {sourceStatus.ok ? '✓ ' : '✗ '}
-              {sourceStatus.message}
-            </span>
+          {testing ? (
+            <span className="bk-muted">Checking the source…</span>
+          ) : (
+            sourceStatus && (
+              <span className={sourceStatus.ok ? 'bk-ok' : 'bk-error'}>
+                {sourceStatus.ok ? '✓ ' : '✗ '}
+                {sourceStatus.message}
+                {!sourceStatus.ok && toolHint(sourceStatus.message)}
+              </span>
+            )
           )}
         </div>
       </fieldset>
@@ -655,7 +748,19 @@ export function JobEditor({
       <fieldset className="bk-step">
         <legend>2 · Where to store it</legend>
         {destinations.data && destinations.data.length === 0 && !addingDestination && (
-          <p className="bk-muted">No destination yet: add one below.</p>
+          <div className="bk-actions">
+            <button
+              type="button"
+              className="button-primary"
+              disabled={busy || !options}
+              onClick={() => void addLocalFolder()}
+            >
+              Use a local folder
+            </button>
+            <span className="bk-muted">
+              {options?.defaultLocalDir ?? ''} · or add S3 / SFTP below
+            </span>
+          </div>
         )}
         <ul className="bk-checklist">
           {destinations.data?.map((d) => (
@@ -885,17 +990,30 @@ export function JobEditor({
 
       {error && <p className="bk-error">{error}</p>}
       <div className="bk-actions is-sticky">
+        {destinationIds.length === 0 && (
+          <span className="bk-muted">Choose where to store it (step 2) to continue.</span>
+        )}
         <button type="button" onClick={onCancel}>
           Cancel
         </button>
         <button
           type="button"
-          className="button-primary"
+          className={initial ? 'button-primary' : undefined}
           disabled={busy || destinationIds.length === 0}
           onClick={() => void save()}
         >
           {busy ? 'Saving…' : initial ? 'Save changes' : 'Create job'}
         </button>
+        {!initial && (
+          <button
+            type="button"
+            className="button-primary"
+            disabled={busy || destinationIds.length === 0}
+            onClick={() => void save(true)}
+          >
+            {busy ? 'Starting…' : 'Create and back up now'}
+          </button>
+        )}
       </div>
     </section>
   );

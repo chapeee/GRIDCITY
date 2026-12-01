@@ -5,7 +5,11 @@ import type { ConnectorContext } from '../../connectors/connector';
 import type { Proc, Runner } from '../runner';
 
 /** Path → [size, mtime ms, type] for files incremental / differential backups. */
-export type FileIndex = Record<string, [number, number, 'f' | 'd' | 'l']>;
+/**
+ * path → [size, mtime ms, type, "mode:uid:gid"]. The fourth field is missing in indexes written
+ * before 1.0.3; a change of permissions or owner is only detected when both sides have it.
+ */
+export type FileIndex = Record<string, [number, number, 'f' | 'd' | 'l', string?]>;
 
 export interface SourceContext {
   source: SourceConfig;
@@ -54,6 +58,8 @@ export interface RestoreContext extends SourceContext {
   chainLength: number;
   applyDeletions: boolean;
   createDatabase: boolean;
+  /** PostgreSQL: restore without owners and GRANTs. */
+  skipPrivileges?: boolean;
 }
 
 export interface SourceAdapter {
@@ -127,7 +133,10 @@ export function toolError(what: string, code: number | null, stderr: string): st
   if (code === 127 || /not found|No such file or directory.*exec/i.test(stderr)) {
     return `${what} is not installed where it runs (${tail || `exit ${code}`}). Choose Docker mode or install the tool.`;
   }
-  return `${what} failed (exit ${code ?? 'killed'})${tail ? `: ${tail}` : ''}`;
+  // No exit code: the process was killed, or the SSH session that ran it was lost.
+  if (code === null)
+    return `${what} was stopped before it finished (the process was killed or the connection was lost)${tail ? `: ${tail}` : ''}`;
+  return `${what} failed (exit ${code})${tail ? `: ${tail}` : ''}`;
 }
 
 /** Lines for the run log (stderr of a successful tool: warnings worth seeing). */

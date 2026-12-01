@@ -612,6 +612,7 @@ export async function startServer({
     containers: (hostId) => containers?.snapshot(hostId) ?? null,
     engines: engines ? () => engines.view() : undefined,
     imageScan: (hostId, imageId) => images?.scan(hostId, imageId) ?? null,
+    imageScanning: () => costsStore?.getJson<boolean>('images:enabled') === true,
     changes: env.DATA_MODE === 'real' ? changesView : undefined,
     containerAction: containerService
       ? (hostId, container, action, by) => containerService.perform(hostId, container, action, by)

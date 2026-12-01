@@ -58,6 +58,23 @@ ENV NODE_ENV=production \
   LOG_LEVEL=warn
 WORKDIR /app
 
+# Database client tools for backups and restores. Inside a container GRIDCITY
+# cannot start helper containers, so Discover picks the "installed tool" mode
+# for MySQL/MariaDB and PostgreSQL. pg_dump refuses servers newer than itself,
+# so the client comes from the PostgreSQL project's own repository (its newest
+# release, which still reads every older server). MongoDB and Redis backups use
+# the built-in drivers and need nothing here.
+# The script reads $HOST as the repository host, and HOST=0.0.0.0 above is the
+# server's listen address, so it is overridden here. The version check fails the
+# build instead of silently falling back to Debian's older client.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates postgresql-common \
+  && HOST=apt.postgresql.org /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+  && PG_CLIENT="$(apt-cache search --names-only '^postgresql-client-[0-9]+$' | cut -d' ' -f1 | sort -V | tail -n1)" \
+  && test "${PG_CLIENT#postgresql-client-}" -ge 17 \
+  && apt-get install -y --no-install-recommends "$PG_CLIENT" default-mysql-client \
+  && rm -rf /var/lib/apt/lists/*
+
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/server/package.json apps/server/

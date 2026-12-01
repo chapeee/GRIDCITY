@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readdir, rm } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough, type Readable, type Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -31,9 +31,16 @@ import type { SecretStore } from '../storage/secret-vault';
 import { nextCronTime, validateCron } from './cron';
 import { openDestination, type DestinationAdapter, type DestinationDeps } from './destinations';
 import { selectExpired } from './retention';
-import { LocalRunner, SshRunner, type Runner, type SshExecutor } from './runner';
+import {
+  LocalRunner,
+  runToEnd,
+  shellQuote,
+  SshRunner,
+  type Runner,
+  type SshExecutor,
+} from './runner';
 import { SOURCE_ADAPTERS } from './sources';
-import type { SourceContext } from './sources/types';
+import type { RestoreContext, SourceContext } from './sources/types';
 import type { BackupStore, JobRecord, StoredJob } from './store';
 import {
   compressionExtension,
@@ -48,6 +55,9 @@ import {
 } from './streams';
 
 const SCHEDULER_TICK_MS = 20_000;
+/** A scheduled run waits this long for its servers' SSH connections (startup, short drops). */
+const SCHEDULE_SSH_WAIT_MS = 3 * 60_000;
+const SCHEDULE_SSH_POLL_MS = 2_000;
 const MAX_CONCURRENT = 3;
 const PROGRESS_EVERY_MS = 400;
 
@@ -120,6 +130,8 @@ const newId = (prefix: string) =>
 export class BackupEngine {
   private readonly active = new Map<string, ActiveOperation>();
   private readonly runningJobs = new Set<string>();
+  /** Scheduled runs waiting for SSH before they start. */
+  private readonly waitingJobs = new Set<string>();
   private readonly queue: (() => void)[] = [];
   private running = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -241,7 +253,7 @@ export class BackupEngine {
       if (job.nextRunAt === null || job.nextRunAt > now) continue;
       const { schedule } = job.config;
       this.deps.store.setNextRun(job.id, schedule ? nextCronTime(schedule, now) : null);
-      if (this.runningJobs.has(job.id)) {
+      if (this.runningJobs.has(job.id) || this.waitingJobs.has(job.id)) {
         this.deps.store.log(job.id, {
           at: now,
           level: 'warn',
@@ -249,11 +261,50 @@ export class BackupEngine {
         });
         continue;
       }
-      try {
-        await this.runJob(job.id, 'schedule');
-      } catch (error) {
-        this.deps.log?.(`scheduled backup ${job.name} could not start: ${errorMessage(error)}`);
+      void this.startScheduled(job);
+    }
+  }
+
+  /** The servers a job reaches over SSH: where the source tool runs, and SFTP destinations. */
+  private sshHostsOf(job: JobRecord): string[] {
+    const hosts = new Set<string>();
+    const runner = job.config.source.tool.runner;
+    if (runner !== 'local' && this.deps.hostExists(runner)) hosts.add(runner);
+    for (const id of job.config.destinationIds) {
+      const input = this.deps.store.destination(id)?.input;
+      if (input?.kind === 'sftp' && this.deps.hostExists(input.hostId)) hosts.add(input.hostId);
+    }
+    return [...hosts];
+  }
+
+  /**
+   * Waits (up to SCHEDULE_SSH_WAIT_MS) until every server the job needs is connected, then runs
+   * it. Without this, the catch-up run at startup fired before SSH was up and always failed.
+   */
+  private async startScheduled(job: JobRecord): Promise<void> {
+    this.waitingJobs.add(job.id);
+    try {
+      let missing = this.sshHostsOf(job).filter((h) => !this.deps.connection(h));
+      if (missing.length > 0)
+        this.deps.store.log(job.id, {
+          at: this.now(),
+          level: 'info',
+          message: `Scheduled run waits for SSH to ${missing.map((h) => this.deps.hostLabel(h)).join(', ')}`,
+        });
+      for (let waited = 0; missing.length > 0 && waited < SCHEDULE_SSH_WAIT_MS;) {
+        await new Promise((ok) => setTimeout(ok, SCHEDULE_SSH_POLL_MS).unref?.());
+        waited += SCHEDULE_SSH_POLL_MS;
+        if (!this.timer) return; // the engine stopped meanwhile
+        missing = missing.filter((h) => !this.deps.connection(h));
       }
+      // Still not connected: run anyway, so the failure (and its alert) says which server.
+    } finally {
+      this.waitingJobs.delete(job.id);
+    }
+    try {
+      await this.runJob(job.id, 'schedule');
+    } catch (error) {
+      this.deps.log?.(`scheduled backup ${job.name} could not start: ${errorMessage(error)}`);
     }
   }
 
@@ -626,6 +677,59 @@ export class BackupEngine {
       this.deps.emit({ type: 'changed', what: 'runs' });
     });
     return runId;
+  }
+
+  /**
+   * "Test source": checks that what the job points at exists (a folder, a file, a database), not
+   * only that the tool is installed. Returns a short note, or null when there is nothing to check.
+   * Throws only when the target is clearly missing; other errors (a login the job stores itself)
+   * are returned as a note, so the test does not report a false failure.
+   */
+  async probeTarget(source: SourceConfig): Promise<string | null> {
+    const { resource, password, runner } = await this.resolveSource(source, null);
+    const path = source.path;
+    if ((source.kind === 'files' || source.kind === 'sqlite') && path) {
+      if (runner.isLocal) {
+        const info = await lstat(path).catch(() => null);
+        if (!info) throw new Error(`${path} does not exist on this machine`);
+        if (source.kind === 'files' && !info.isDirectory())
+          throw new Error(`${path} is not a folder`);
+        return null;
+      }
+      const flag = source.kind === 'files' ? '-d' : '-f';
+      const result = await runToEnd(runner, ['sh', '-c', `test ${flag} ${shellQuote(path)}`], {
+        timeoutMs: 20_000,
+      });
+      if (result.code !== 0)
+        throw new Error(
+          `${path} ${source.kind === 'files' ? 'is not a folder' : 'is not a file'} on ${runner.label} (or it does not exist)`,
+        );
+      return null;
+    }
+    if (!['postgres', 'mysql', 'mssql'].includes(source.kind)) return null;
+    const adapter = SOURCE_ADAPTERS[source.kind];
+    if (!adapter.check) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      return await adapter.check({
+        source,
+        resource,
+        password,
+        runner,
+        connectorContext: this.deps.context,
+        log: () => undefined,
+        signal: controller.signal,
+        // The database checks only use the connection fields, none of the restore ones.
+      } satisfies SourceContext as unknown as RestoreContext);
+    } catch (error) {
+      const message = errorMessage(error);
+      if (/does not exist|unknown database|cannot open database/i.test(message))
+        throw new Error(message, { cause: error });
+      return `could not look inside the database (${message})`;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async resolveSource(source: SourceConfig, jobId: string | null, extraPassword?: string) {
@@ -1349,6 +1453,7 @@ export class BackupEngine {
             chainLength: artifacts.length,
             applyDeletions: input.applyDeletions,
             createDatabase: input.createDatabase,
+            skipPrivileges: input.skipPrivileges,
           },
           fed,
         );
@@ -1432,37 +1537,64 @@ export class BackupEngine {
         const preferredTargets = destinationId
           ? run.targets.filter((t) => t.destinationId === destinationId)
           : run.targets;
-        for (const target of preferredTargets.filter(
-          (t) => t.status === 'uploaded' || t.status === 'verified',
-        )) {
+        // Every copy is checked, even after a damaged one, and the result covers all of them.
+        const checkable = preferredTargets.filter(
+          (t) => (t.status === 'uploaded' || t.status === 'verified') && t.remoteKey,
+        );
+        if (checkable.length === 0) throw new Error(`no stored copy of ${run.fileName} to verify`);
+        const bad: string[] = [];
+        let good = 0;
+        for (const target of checkable) {
+          if (op.controller.signal.aborted) break;
           const destination = this.deps.store.destination(target.destinationId);
-          if (!destination) continue;
-          const adapter = await openDestination(destination.input, this.destinationDeps());
-          const exists = await adapter.stat(target.remoteKey!).finally(() => adapter.close());
-          if (!exists) {
-            this.deps.store.updateTarget(runId, target.destinationId, {
-              status: 'missing',
-              error: 'the file is no longer there',
-            });
-            log('error', `${destination.input.name}: the file is missing`);
+          const name = destination?.input.name ?? target.destinationId;
+          if (!destination) {
+            bad.push(`${name}: the destination was removed`);
             continue;
           }
-          const single: RunSummary = { ...run, targets: [target] };
-          await this.fetchArtifact(
-            op,
-            single,
-            target.destinationId,
-            dir,
-            this.passphrases(run.jobId, passphrase),
-            log,
-          );
-          await rm(join(dir, `${run.id}.raw`), { force: true });
-          this.deps.store.updateTarget(runId, target.destinationId, {
-            status: 'verified',
-            error: null,
-          });
-          log('info', `${destination.input.name}: verified`);
+          try {
+            const adapter = await openDestination(destination.input, this.destinationDeps());
+            const exists = await adapter.stat(target.remoteKey!).finally(() => adapter.close());
+            if (!exists) {
+              this.deps.store.updateTarget(runId, target.destinationId, {
+                status: 'missing',
+                error: 'the file is no longer there',
+              });
+              log('error', `${name}: the file is missing`);
+              bad.push(`${name}: the file is missing`);
+              continue;
+            }
+            const single: RunSummary = { ...run, targets: [target] };
+            await this.fetchArtifact(
+              op,
+              single,
+              target.destinationId,
+              dir,
+              this.passphrases(run.jobId, passphrase),
+              log,
+            );
+            await rm(join(dir, `${run.id}.raw`), { force: true });
+            this.deps.store.updateTarget(runId, target.destinationId, {
+              status: 'verified',
+              error: null,
+            });
+            log('info', `${name}: verified`);
+            good++;
+          } catch (error) {
+            if (op.controller.signal.aborted) throw error;
+            const reason = errorMessage(error).replace(
+              /^no intact copy could be downloaded \((.*)\)$/s,
+              '$1',
+            );
+            log('error', `${name}: ${reason}`);
+            bad.push(`${name}: ${reason}`);
+          }
         }
+        if (op.controller.signal.aborted) throw new Error('cancelled');
+        if (bad.length > 0)
+          throw new Error(
+            `${bad.length} of ${checkable.length} cop${checkable.length === 1 ? 'y' : 'ies'} failed (${good} intact): ${bad.join('; ')}`,
+          );
         this.finish(op, 'success', null);
       } catch (error) {
         const message = errorMessage(error);

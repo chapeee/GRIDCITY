@@ -14,14 +14,21 @@ import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { BackupEvent } from '@app/shared';
+import { DestinationInputSchema, type BackupEvent } from '@app/shared';
 import { openDatabase } from '../storage/database';
 import { AuditLog } from '../storage/audit-log';
 import { describeCron, nextCronTime, validateCron } from './cron';
 import { BackupEngine, mergeTarget } from './engine';
 import { selectExpired } from './retention';
 import { shellQuote } from './runner';
-import { diffIndex, excludeMatcher, parseFindOutput } from './sources/files';
+import {
+  deletionOrder,
+  diffIndex,
+  excludeMatcher,
+  findPruneTests,
+  parseFindOutput,
+} from './sources/files';
+import { toolError } from './sources/types';
 import { keyspaceDbs } from './sources/nosql';
 import { BackupStore } from './store';
 import {
@@ -147,6 +154,21 @@ describe('streams', () => {
 });
 
 describe('files helpers', () => {
+  it('prunes excluded folders while listing, only where find means the same', () => {
+    expect(findPruneTests([])).toBe('');
+    expect(findPruneTests(['private', '*.log', 'cache/**', 'a/b', 'x/*/y', '[ab]', '../up'])).toBe(
+      String.raw`\( -name private -o -name '*.log' -o -path './cache/*' -o -path ./a/b \) -prune -o`,
+    );
+  });
+  it('explains a tool that was killed or lost its connection', () => {
+    expect(toolError('tar', null, '')).toMatch(/stopped before it finished/);
+    expect(toolError('tar', 2, 'tar: boom')).toBe('tar failed (exit 2): tar: boom');
+  });
+  it('refuses .. in an S3 prefix', () => {
+    const base = { kind: 's3', name: 'S3', resourceId: 'aws', bucket: 'my-bucket' };
+    expect(DestinationInputSchema.safeParse({ ...base, prefix: '../../etc' }).success).toBe(false);
+    expect(DestinationInputSchema.safeParse({ ...base, prefix: 'gc/backups' }).success).toBe(true);
+  });
   it('diffs indexes for incremental backups', () => {
     const base = { 'a.txt': [1, 100, 'f'], 'b.txt': [2, 100, 'f'], dir: [0, 1, 'd'] } as const;
     const current = {
@@ -165,6 +187,24 @@ describe('files helpers', () => {
     ]);
     expect(diffIndex(current as never, null).include).toHaveLength(4);
   });
+  it('treats a permission or owner change as a change', () => {
+    const base = { 'k.pem': [5, 100, 'f', '644:0:0'], d: [0, 1, 'd', '755:0:0'], old: [1, 1, 'f'] };
+    const current = {
+      'k.pem': [5, 100, 'f', '600:0:0'],
+      d: [0, 1, 'd', '755:33:33'],
+      old: [1, 1, 'f', '644:0:0'], // index from before 1.0.3: no meta to compare
+    };
+    expect(diffIndex(current as never, base as never).include).toEqual(['d', 'k.pem']);
+  });
+  it('orders deletions deepest first', () => {
+    expect(deletionOrder(['a', 'a/b/c.txt', 'z.txt', 'a/b', 'a/x.txt'])).toEqual([
+      'a/b/c.txt',
+      'a/b',
+      'a/x.txt',
+      'a',
+      'z.txt',
+    ]);
+  });
   it('matches excludes on names and paths', () => {
     const excluded = excludeMatcher(['node_modules', '*.log', 'cache/**']);
     expect(excluded('app/node_modules/x.js')).toBe(true);
@@ -173,10 +213,11 @@ describe('files helpers', () => {
     expect(excluded('src/index.ts')).toBe(false);
   });
   it('parses GNU find output', () => {
-    const out = 'f\t12\t1700000000.5\tdir/a b.txt\0d\t4096\t1700000000.0\tdir\0';
+    const out =
+      'f\t12\t1700000000.5\t600:33:33\tdir/a\tb.txt\0d\t4096\t1700000000.0\t755:0:0\tdir\0';
     expect(parseFindOutput(out)).toEqual({
-      'dir/a b.txt': [12, 1700000000500, 'f'],
-      dir: [0, 1700000000000, 'd'],
+      'dir/a\tb.txt': [12, 1700000000500, 'f', '600:33:33'],
+      dir: [0, 1700000000000, 'd', '755:0:0'],
     });
   });
   it('quotes for the shell', () => {

@@ -169,8 +169,11 @@ export function buildMcpServer(options: McpEndpointOptions, client: string): Mcp
     }),
   );
 
+  // A tool that answers { error } failed: MCP clients only see that through isError.
   const json = (value: unknown) => ({
     content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
+    isError:
+      typeof value === 'object' && value !== null && (value as { error?: unknown }).error != null,
   });
 
   server.registerTool(
