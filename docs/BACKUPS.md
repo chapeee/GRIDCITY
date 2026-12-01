@@ -25,27 +25,28 @@ Adding a server or a storage account from inside the backup screens opens the us
   recognised by image), Docker volumes and common folders on this machine and on every
   connected server. **Back up…** starts a job with everything filled in.
 - **Backup jobs**: what, where to, when, how long to keep, encryption. Run now, edit, remove.
+  The source is checked as you edit it: the tool, and that the folder, file or database exists.
 - **History**: every backup with its copies, size, SHA-256, format and full log. Verify,
-  restore or delete one.
+  restore or delete one. Verify checks every copy, even after a damaged one, and reports each.
 - **Storage**: destinations. Add, test, edit, remove.
 - **Restore**: pick a backup, pick the target, read the plan, type the target's name, restore.
 - **Notifications**: what happened, with links to the details.
 
 ## Sources
 
-| Source            | How it is backed up                                                                     | Restore                                              | Types                                   |
-| ----------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------- | --------------------------------------- |
-| PostgreSQL        | `pg_dump -Fc` (custom format)                                                           | `pg_restore --clean --if-exists`; creates the DB     | full                                    |
-| MySQL / MariaDB   | `mysqldump --single-transaction --routines --triggers --events` (`mariadb-dump`)        | `mysql` into a database (any name)                   | full                                    |
-| MongoDB           | `mongodump --archive`, or GRIDCITY's own driver export (BSON records, no tool needed)   | `mongorestore --drop` (with rename) / driver insert  | full                                    |
-| Redis / Valkey    | `DUMP` of every key in every database, with its TTL (Redis's own serialization)         | `RESTORE … REPLACE`                                  | full                                    |
-| SQLite            | `VACUUM INTO` (consistent while the app writes); `sqlite3 .backup` for files on servers | file replaced, **old file kept** as `.pre-restore-…` | full                                    |
-| SQL Server        | `BACKUP DATABASE … WITH CHECKSUM` + `RESTORE VERIFYONLY`, file read from its machine    | `RESTORE DATABASE` (files moved for a new name)      | full, **differential**                  |
-| Firebird          | `gbak -b` to stdout                                                                     | `gbak -rep`                                          | full                                    |
-| Docker volume     | `tar` in a throwaway `alpine` container with the volume mounted read-only               | into a volume (created if missing)                   | full                                    |
-| Docker container  | `docker export` + the container's settings (not its environment: it may hold secrets)   | `docker import` as a new image (nothing replaced)    | full                                    |
-| Files and folders | `tar`; changes found by size and modification time                                      | extract; deleted files removed only when asked       | full, **incremental**, **differential** |
-| Custom command    | your command's stdout                                                                   | your restore command reads stdin                     | full                                    |
+| Source            | How it is backed up                                                                     | Restore                                                                                       | Types                                   |
+| ----------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------- |
+| PostgreSQL        | `pg_dump -Fc` (custom format)                                                           | `pg_restore --clean --if-exists`; creates the DB; keeps owners and grants (option: skip them) | full                                    |
+| MySQL / MariaDB   | `mysqldump --single-transaction --routines --triggers --events` (`mariadb-dump`)        | `mysql` into a database (any name)                                                            | full                                    |
+| MongoDB           | `mongodump --archive`, or GRIDCITY's own driver export (BSON records, no tool needed)   | `mongorestore --drop` (with rename) / driver insert                                           | full                                    |
+| Redis / Valkey    | `DUMP` of every key in every database, with its TTL (Redis's own serialization)         | `RESTORE … REPLACE`                                                                           | full                                    |
+| SQLite            | `VACUUM INTO` (consistent while the app writes); `sqlite3 .backup` for files on servers | file replaced, **old file kept** as `.pre-restore-…`                                          | full                                    |
+| SQL Server        | `BACKUP DATABASE … WITH CHECKSUM` + `RESTORE VERIFYONLY`, file read from its machine    | `RESTORE DATABASE` (files moved for a new name)                                               | full, **differential**                  |
+| Firebird          | `gbak -b` to stdout                                                                     | `gbak -rep`                                                                                   | full                                    |
+| Docker volume     | `tar` in a throwaway `alpine` container with the volume mounted read-only               | into a volume (created if missing)                                                            | full                                    |
+| Docker container  | `docker export` + the container's settings (not its environment: it may hold secrets)   | `docker import` as a new image (nothing replaced)                                             | full                                    |
+| Files and folders | `tar`; changes found by size, modification time, permissions and owner                  | extract; deleted files removed only when asked                                                | full, **incremental**, **differential** |
+| Custom command    | your command's stdout                                                                   | your restore command reads stdin                                                              | full                                    |
 
 ### Where the tool runs
 
@@ -72,8 +73,11 @@ scrubbed of every secret.
 ### Incremental and differential
 
 - **Files**: incremental stores what changed since the previous backup; differential, since
-  the last full. Changed = new, different size or different modification time. Removed files
-  are listed in the manifest. On servers this needs GNU `find` and `tar` (it falls back to full
+  the last full. Changed = new, different size, modification time, permissions or owner (a
+  `chmod 600` after the full backup reaches the restore). Removed files are listed in the
+  manifest; a restore with "Also delete…" removes them deepest first, and a removed folder only
+  when it is empty. Excluded folders are skipped while listing, so an unreadable folder can be
+  excluded instead of failing the backup. On servers this needs GNU `find` and `tar` (it falls back to full
   backups otherwise, and says so).
 - **SQL Server**: differential backups (`WITH DIFFERENTIAL`). In a differential job the full
   backups are real (not `COPY_ONLY`) so they can be the base; in a full-only job they are
@@ -96,7 +100,9 @@ several for one job. Each upload is tracked on its own: one destination failing 
 the others, and the backup is then **partial**.
 
 Uploads go to `<name>.partial` (local, SFTP) or a multipart upload (S3) and only become the
-real file when complete. Every copy gets a `<file>.manifest.json` next to it.
+real file when complete; a cancelled or failed SFTP upload removes its `.partial`. Every copy
+gets a `<file>.manifest.json` next to it. On local disks and SFTP servers backup files are
+created `0600` and their folders `0700` (owner only). An S3 prefix cannot contain `..`.
 
 Changing a destination's location applies to new backups; existing backups stay where they
 were stored and remain restorable. A destination used by a job cannot be removed, and
@@ -124,19 +130,29 @@ SHA-256, compression and the encryption parameters (never the key or the passphr
 and restores work, but a backup can only be restored on another install with it. Changing it
 keeps the old one for the older backups.
 
-To decrypt a file by hand, a short Node script is enough:
+To decrypt a file by hand (for example on a new machine, without GRIDCITY), this Node script is
+enough. It streams, so large backups need no extra memory. If it exits with an error the
+passphrase is wrong or the file is damaged: throw the output away.
 
 ```js
 // node decrypt.mjs backup.dump.gz.enc 'passphrase' > backup.dump.gz
 import { createDecipheriv, scryptSync } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createReadStream, fstatSync, openSync, readSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 const [file, pass] = process.argv.slice(2);
-const b = readFileSync(file);
-const [n, r, p] = [b[5], b[6], b[7]];
-const key = scryptSync(pass, b.subarray(8, 24), 32, { N: 2 ** n, r, p, maxmem: 256 * 2 ** 20 });
-const d = createDecipheriv('aes-256-gcm', key, b.subarray(24, 36));
-d.setAuthTag(b.subarray(b.length - 16));
-process.stdout.write(Buffer.concat([d.update(b.subarray(37, b.length - 16)), d.final()]));
+const fd = openSync(file, 'r');
+const size = fstatSync(fd).size;
+const head = Buffer.alloc(36); // "GCBK", version, log2N, r, p, salt(16), IV(12)
+const tag = Buffer.alloc(16);
+readSync(fd, head, 0, 36, 0);
+readSync(fd, tag, 0, 16, size - 16);
+if (head.toString('latin1', 0, 4) !== 'GCBK' || head[4] !== 1)
+  throw new Error('not a GRIDCITY file');
+const [n, r, p] = [head[5], head[6], head[7]];
+const key = scryptSync(pass, head.subarray(8, 24), 32, { N: 2 ** n, r, p, maxmem: 256 * 2 ** 20 });
+const d = createDecipheriv('aes-256-gcm', key, head.subarray(24, 36));
+d.setAuthTag(tag);
+await pipeline(createReadStream(file, { start: 36, end: size - 17 }), d, process.stdout);
 ```
 
 ## Schedules and retention
@@ -175,7 +191,7 @@ The live log of each operation streams next to it; the full log stays in History
 5. After the restore a quick check runs (tables, collections, keys or files counted, SQLite
    `integrity_check`).
 
-SQLite keeps the previous file; Docker containers come back as a new image; files are only
+SQLite keeps the previous file, and the restored one keeps its owner and mode; Docker containers come back as a new image; files are only
 deleted when you tick "Also delete files that were removed". Database restores replace the
 objects the backup contains.
 
@@ -221,6 +237,10 @@ retention and the stream format. `backup.integration.test.ts` runs against real 
 docker compose -f compose.connectors-test.yaml up -d --wait postgres mysql mongo redis minio
 BACKUP_TESTS=1 npx vitest run apps/server/src/backup/backup.integration.test.ts
 ```
+
+If another project already uses the default ports, point the test elsewhere with
+`BACKUP_TEST_PG_PORT`, `BACKUP_TEST_MYSQL_PORT`, `BACKUP_TEST_REDIS_PORT`, `BACKUP_TEST_MONGO_PORT`,
+`BACKUP_TEST_MINIO_PORT` and `BACKUP_TEST_MSSQL_PORT`.
 
 It backs up PostgreSQL, MySQL, MongoDB (driver and mongodump), Redis, SQLite (local and over
 SSH), a Docker volume and a folder over SSH (full + incremental) to local disk, MinIO and an
