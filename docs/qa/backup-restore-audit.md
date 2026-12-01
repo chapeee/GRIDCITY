@@ -138,9 +138,27 @@ Re-tested on the same isolated containers (port 4710) after a rebuild. Unit test
 
 Also fixed: the job editor checked a stale source status when saving right after an edit.
 
+### Third round (2026-12-01, as a user)
+
+Went through Discover, a new job, a backup, a restore to another server, History, Storage and
+Notifications in Chrome, then re-tested on the servers. Checked first and not bugs: the dashboard
+skips cancelled runs when it says a job is failing; Restore and Verify are disabled for a cancelled run;
+the AWS S3 failures in this round come from the LocalStack container being stopped.
+
+| #        | Change                                                                                                                                                                                         | Re-test                                                                                                                                    |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 11       | A files or SQLite restore that cannot fit is refused before anything is downloaded or written (free space plus what the target folder holds).                                                  | 1.08 GB into the 200 MB `tiny` disk: refused in 0.5 s, disk untouched. The same backup into `fresh` and a 55 KB one into `tiny`: success.  |
+| 14       | After a restart, a copy that finished but was still being verified is removed with its manifest. A copy that fails or is cancelled after its upload finished is removed too.                   | Killed GRIDCITY while the local 1.08 GB copy was being verified: after the restart the file and manifest are gone, the run is interrupted. |
+| 23       | A failed or cancelled restore says whether the target was touched ("Nothing was changed" / "may be partly restored: run the restore again").                                                   | Refused restore: "Nothing was changed". Cancel after 100 MB of a 1 GB restore: "… may be partly restored".                                 |
+| 31       | The dashboard says "Nothing running now. Just finished:" above finished cards.                                                                                                                 | Chrome.                                                                                                                                    |
+| 32 (new) | Cancelling a backup sent one "Storage error" alert per destination (email and chat too), each worded differently. Now no alert; every copy says "cancelled by the user".                       | Cancel during upload of the 1.1 GB job: 0 notifications (before: 4).                                                                       |
+| 33 (new) | Discover did not show "covered" for a connected database whose job runs in its container (SQL Server always does), nor for a database container whose connection is backed up by a driver job. | `mssql`, `gcqa-redis`, the MySQL container: covered.                                                                                       |
+| 34 (new) | New job names included no server: `/etc` on five servers gave five jobs named "Files and folders · /etc". Now "… · fresh:/etc".                                                                | Chrome.                                                                                                                                    |
+| 35 (new) | "Also delete files that were removed" was offered for a single full backup, where it does nothing. Shown only for chains.                                                                      | Chrome: hidden for a full, shown for full + 2 incrementals.                                                                                |
+
 Still open: 5 (import from a destination), 6 (PostgreSQL in-place "failed" status: `--single-transaction`
 would turn common harmless errors, such as "must be owner of extension plpgsql", into hard failures, so it
-needs a careful design), 7, 11, 14, 18, 21–25, 27, 30, 31.
+needs a careful design), 7, 18, 21, 22, 24, 25, 27, 30, and the raw cron text of 31.
 
 ### Medium
 
@@ -165,7 +183,7 @@ needs a careful design), 7, 11, 14, 18, 21–25, 27, 30, 31.
     - As a non-root user, `find` exits 1 on `./private` (mode 700, owned by root), so the backup fails.
     - Exclude patterns are only applied after `find` has listed everything, so excluding `private` changes nothing.
     - Fix: pass excludes to `find` (`-prune`), and offer "skip unreadable files with a warning". The error should suggest another user or sudo.
-11. **Restore doesn't check free space.**
+11. ✅ **Fixed** · **Restore doesn't check free space.**
     - A 1.08 GB restore into a 200 MB disk fills it to 100% and leaves a truncated, half-extracted tree on top of the existing data.
     - Fix: compare `rawBytes` with the target's free space first and refuse (or warn).
 12. ✅ **Fixed** · **SFTP backups are world-readable on the storage server.**
@@ -174,7 +192,7 @@ needs a careful design), 7, 11, 14, 18, 21–25, 27, 30, 31.
     - Fix: create files 600 (and folders 700).
 13. ✅ **Fixed** · **Cancelling a backup leaves the SFTP `.partial` (36 MB here) forever.** S3 cleans up; SFTP does not, and
     the restart recovery only looks at runs still "running". Fix: clean up partials on cancel too.
-14. **A copy finished just before a crash becomes an orphan.**
+14. ✅ **Fixed** · **A copy finished just before a crash becomes an orphan.**
     - The local copy finished just before the kill, so a complete 1 GB file and its manifest stay on disk.
     - History marks that copy "failed", so neither retention nor deletion ever removes it.
     - Fix: on recovery, remove the recorded key as well as `.partial` for unfinished targets.
@@ -196,7 +214,7 @@ needs a careful design), 7, 11, 14, 18, 21–25, 27, 30, 31.
 20. ✅ Fixed · A full SFTP destination shows "Failure" (the raw SFTP code). It should say "no space left on the destination".
 21. FIFOs (and sockets) are skipped silently. Log how many were left out.
 22. ACLs and extended attributes are not kept (`tar` without `--acls --xattrs`). Offer it for full server recovery.
-23. A cancelled restore leaves partial files (for example a truncated 115 MB `large.bin`) with no warning in the UI.
+23. ✅ Fixed (the message) · A cancelled restore leaves partial files (for example a truncated 115 MB `large.bin`) with no warning in the UI.
 24. File incrementals store a whole changed file again (5 MB appended to 1 GiB → 1 GiB stored). This is by design; say so in the docs.
 25. Mongo driver and Redis backups are not point-in-time (documents and keys can change while the backup is being read). Say so in the docs.
 26. ✅ Fixed · The S3 destination prefix accepts `../../etc` (the test passes). Refuse `..` segments.
