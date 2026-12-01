@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { lstat, mkdir, readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, readdir, rm, statfs } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { PassThrough, type Readable, type Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
@@ -29,7 +29,12 @@ import {
 import type { AuditLog } from '../storage/audit-log';
 import type { SecretStore } from '../storage/secret-vault';
 import { nextCronTime, validateCron } from './cron';
-import { openDestination, type DestinationAdapter, type DestinationDeps } from './destinations';
+import {
+  formatBytes,
+  openDestination,
+  type DestinationAdapter,
+  type DestinationDeps,
+} from './destinations';
 import { selectExpired } from './retention';
 import {
   LocalRunner,
@@ -183,6 +188,11 @@ export class BackupEngine {
             try {
               const adapter = await openDestination(destination.input, this.destinationDeps());
               await adapter.cleanupPartial(target.remoteKey).catch(() => undefined);
+              // An upload can finish just before the stop (while it was being verified). The copy
+              // is recorded as failed, so neither retention nor "delete" would ever remove it: the
+              // key belongs to this run only (it carries the run's time), so it goes now.
+              await adapter.remove(target.remoteKey).catch(() => undefined);
+              await adapter.remove(`${target.remoteKey}.manifest.json`).catch(() => undefined);
               await adapter.close();
             } catch {
               // the destination is unreachable now; a later run overwrites nothing (keys are unique)
@@ -732,6 +742,68 @@ export class BackupEngine {
     }
   }
 
+  /**
+   * Refuses a files or SQLite restore that cannot fit, before anything on the target changes:
+   * a full disk leaves a half-extracted tree on top of the existing data. Files already in the
+   * target folder count as room (the restore overwrites them); an SQLite restore keeps the old
+   * file, so only the free space counts. When the numbers cannot be read, the restore goes on.
+   */
+  async checkRestoreSpace(
+    target: SourceConfig,
+    runner: Runner,
+    needed: number,
+    log: (level: LogLine['level'], message: string) => void,
+  ): Promise<void> {
+    const path = target.path;
+    if ((target.kind !== 'files' && target.kind !== 'sqlite') || !path || !(needed > 0)) return;
+    const reuse = target.kind === 'files';
+    let free: number;
+    let used = 0;
+    let where = path;
+    try {
+      if (runner.posix) {
+        // Nearest existing folder for df; du only for a files target that exists.
+        const script = [
+          `p=${shellQuote(path)}`,
+          `t="$p"; ${reuse ? '' : 't=$(dirname "$t"); '}while [ ! -e "$t" ]; do t=$(dirname "$t"); done`,
+          'echo "$t"',
+          `df -Pk "$t" | awk 'NR==2{print $4}'`,
+          reuse
+            ? `if [ -d "$p" ]; then du -sk "$p" 2>/dev/null | cut -f1; else echo 0; fi`
+            : 'echo 0',
+        ].join('; ');
+        const result = await runToEnd(runner, ['sh', '-c', script], { timeoutMs: 120_000 });
+        const [at, freeKb, usedKb] = result.stdout.trim().split('\n');
+        free = Number(freeKb) * 1024;
+        used = Number(usedKb) * 1024;
+        if (at) where = at;
+        if (!Number.isFinite(free) || !Number.isFinite(used)) throw new Error(result.stderr);
+      } else {
+        let at = reuse ? path : dirname(path);
+        while (!(await lstat(at).catch(() => null))) {
+          const up = dirname(at);
+          if (up === at) break;
+          at = up;
+        }
+        // A folder that already holds files is not measured here (no du): only check empty ones.
+        if (reuse && at === path && (await readdir(path).catch(() => [])).length > 0) return;
+        const info = await statfs(at);
+        free = info.bavail * info.bsize;
+        where = at;
+      }
+    } catch (error) {
+      log('warn', `Could not read the free space on ${runner.label}: ${errorMessage(error)}`);
+      return;
+    }
+    if (needed <= free + used) return;
+    throw new Error(
+      `not enough space on ${runner.label}: the restore needs about ${formatBytes(needed)}, ` +
+        `${where} has ${formatBytes(free)} free` +
+        (used > 0 ? ` (plus ${formatBytes(used)} already in ${path} that it can overwrite)` : '') +
+        '. Nothing was changed. Free up space or restore somewhere else.',
+    );
+  }
+
   private async resolveSource(source: SourceConfig, jobId: string | null, extraPassword?: string) {
     const resources = await this.deps.resources();
     const resource = source.resourceId ? resources.get(source.resourceId) : undefined;
@@ -1079,7 +1151,10 @@ export class BackupEngine {
       this.emitProgress(op, true);
       return true;
     } catch (error) {
-      const message = errorMessage(error);
+      // A cancel aborts every upload at once: that is the user's choice, not a storage problem,
+      // so it is recorded with one wording and raises no alert per destination.
+      const cancelled = op.controller.signal.aborted;
+      const message = cancelled ? 'cancelled by the user' : errorMessage(error);
       view.status = 'failed';
       view.error = message;
       this.deps.store.updateTarget(runId, destinationId, {
@@ -1087,8 +1162,16 @@ export class BackupEngine {
         error: message,
         finishedAt: this.now(),
       });
-      log('error', `${input.name}: ${message}`);
+      log(cancelled ? 'info' : 'error', `${input.name}: ${message}`);
       await adapter?.cleanupPartial(key).catch(() => undefined);
+      // A copy recorded as failed is never restored from nor deleted later: when the upload had
+      // finished (a cancel or a failed check during verify), remove it and its manifest now.
+      await adapter?.remove(key).catch(() => undefined);
+      await adapter?.remove(`${key}.manifest.json`).catch(() => undefined);
+      if (cancelled) {
+        this.emitProgress(op, true);
+        return false;
+      }
       this.notify(
         'warning',
         `Storage error: ${input.name}`,
@@ -1393,6 +1476,8 @@ export class BackupEngine {
     const dir = join(this.deps.stagingDir, restoreId);
     const secrets: (string | undefined)[] = [input.passphrase, input.targetPassword];
     let log = this.logger(op, restoreId, secrets);
+    // Set once the target starts changing: a stop after that leaves it partly restored.
+    let writing = false;
     let release: (() => void) | null = null;
     try {
       release = await this.slot(op);
@@ -1406,14 +1491,7 @@ export class BackupEngine {
       const passphrases = this.passphrases(job.id, input.passphrase);
       secrets.push(...passphrases);
 
-      // 1. Every artifact downloaded and proven intact before anything is changed.
-      const artifacts: { raw: string; manifest: BackupManifest }[] = [];
-      for (const run of chain)
-        artifacts.push(
-          await this.fetchArtifact(op, run, input.destinationId, dir, passphrases, log),
-        );
-
-      // 2. Restore, oldest first.
+      // Where it goes, and whether it fits, before anything is downloaded.
       const sameJobSource =
         target.resourceId === job.config.source.resourceId &&
         target.tool.runner === job.config.source.tool.runner;
@@ -1434,6 +1512,22 @@ export class BackupEngine {
         log,
         signal,
       };
+      await this.checkRestoreSpace(
+        target,
+        runner,
+        Math.max(...chain.map((r) => r.rawBytes ?? 0)),
+        log,
+      );
+
+      // 1. Every artifact downloaded and proven intact before anything is changed.
+      const artifacts: { raw: string; manifest: BackupManifest }[] = [];
+      for (const run of chain)
+        artifacts.push(
+          await this.fetchArtifact(op, run, input.destinationId, dir, passphrases, log),
+        );
+
+      // 2. Restore, oldest first.
+      writing = true;
       for (const [index, artifact] of artifacts.entries()) {
         this.stage(
           op,
@@ -1490,10 +1584,15 @@ export class BackupEngine {
       this.finish(op, 'success', null);
     } catch (error) {
       const cancelled = signal.aborted;
-      const message = redactSecrets(
+      const reason = redactSecrets(
         cancelled ? 'cancelled by the user' : errorMessage(error),
         secrets,
       );
+      const message = writing
+        ? `${reason}. ${label} may be partly restored: run the restore again before using it.`
+        : /nothing was changed/i.test(reason)
+          ? reason
+          : `${reason}. Nothing was changed on ${label}.`;
       log(cancelled ? 'warn' : 'error', message);
       this.deps.store.finishRestore(
         restoreId,

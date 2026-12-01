@@ -282,7 +282,8 @@ function RestoreForm({
         </div>
       )}
       <div className="bk-checks">
-        {sourceKind === 'files' && (
+        {/* Deletions are recorded by incrementals only: with a lone full backup it does nothing. */}
+        {sourceKind === 'files' && (plan?.chain.length ?? 0) > 1 && (
           <label className="bk-check">
             <input
               type="checkbox"

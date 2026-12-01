@@ -100,7 +100,9 @@ several for one job. Each upload is tracked on its own: one destination failing 
 the others, and the backup is then **partial**.
 
 Uploads go to `<name>.partial` (local, SFTP) or a multipart upload (S3) and only become the
-real file when complete; a cancelled or failed SFTP upload removes its `.partial`. Every copy
+real file when complete; a cancelled or failed upload removes its `.partial` and, when the upload had already
+finished, the copy and its manifest (a failed copy is never used, so nothing else would delete it).
+Cancelling a backup raises no storage alerts: each copy is marked "cancelled by the user". Every copy
 gets a `<file>.manifest.json` next to it. On local disks and SFTP servers backup files are
 created `0600` and their folders `0700` (owner only). An S3 prefix cannot contain `..`.
 
@@ -188,17 +190,23 @@ The live log of each operation streams next to it; the full log stays in History
    decrypted and decompressed into a staging folder before anything is written**; a damaged copy
    is skipped for the next destination that has one.
 4. Type the target's name to confirm.
+   A files or SQLite restore that cannot fit is refused first (it needs the backup's size in
+   free space, counting files already in the target folder, which it overwrites). A restore
+   that fails or is cancelled says whether the target was changed: "Nothing was changed", or
+   "may be partly restored: run the restore again".
 5. After the restore a quick check runs (tables, collections, keys or files counted, SQLite
    `integrity_check`).
 
 SQLite keeps the previous file, and the restored one keeps its owner and mode; Docker containers come back as a new image; files are only
-deleted when you tick "Also delete files that were removed". Database restores replace the
+deleted when you tick "Also delete files that were removed" (shown for chains with incrementals:
+only they record deletions). Database restores replace the
 objects the backup contains.
 
 ## Safety
 
 - **Interrupted backups**: when GRIDCITY stops mid-backup (crash, power loss, update), the next
-  start marks it _interrupted_, removes the partial uploads and staging files, and notifies.
+  start marks it _interrupted_, removes the partial uploads, any copy of that run that
+  finished but was not yet verified, and staging files, and notifies.
   Finished backups are never touched.
 - **Deleting**: a job removed in the app keeps its history and files (they can still be
   restored). A single backup is deleted only when you ask, and only if no kept backup depends

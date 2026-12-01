@@ -58,8 +58,13 @@ function parseJsonLines<T>(text: string): T[] {
     .filter((v): v is NonNullable<typeof v> => v !== null) as T[];
 }
 
-const samePlace = (a: Partial<SourceConfig>, b: SourceConfig) =>
+export const samePlace = (a: Partial<SourceConfig>, b: SourceConfig) =>
   a.kind === b.kind &&
+  // A connected database is the same place however a job reaches it (driver, docker image,
+  // docker exec in its container), so the connection decides.
+  (a.resourceId && b.resourceId ? a.resourceId === b.resourceId : samePath(a, b));
+
+const samePath = (a: Partial<SourceConfig>, b: SourceConfig) =>
   (a.resourceId ?? null) === (b.resourceId ?? null) &&
   (a.dockerName ?? null) === (b.dockerName ?? null) &&
   (a.path ?? null) === (b.path ?? null) &&
