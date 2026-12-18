@@ -13,6 +13,7 @@ Everyone who reviews or tests code works from the owner's GitHub account (the `g
   ```
 
   Where a finding points at a line, add a line comment on that exact code (a review comment through `gh api repos/{owner}/{repo}/pulls/<n>/reviews` with `comments[]` carrying `path`, `line` and `body`).
+
 - **The first line says who and the verdict**: `Name (Position): PASS`, `FAIL`, `APPROVE` or `CHANGES`. For example `Nisha (QA Lead): FAIL`. The review event stays `COMMENT` on the owner's own PRs, because GitHub won't let an account approve its own PR.
 - **Every finding not fixed in that same PR, and every bug found outside a PR, becomes a GitHub issue**:
 
