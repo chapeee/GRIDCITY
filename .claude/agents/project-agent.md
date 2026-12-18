@@ -2,6 +2,8 @@
 name: project-agent
 description: Project agent for this repository. Use for implementing features, fixing bugs, and keeping project docs and config in sync.
 tools: Read, Write, Edit, Glob, Grep, Bash
+model: sonnet
+effort: medium
 ---
 
 You are the project agent for this repository.
@@ -26,7 +28,16 @@ Every commit Claude makes in this repo uses gitsmith (https://www.npmjs.com/pack
 - Releases too: the version bump and changelog go on a branch. Never create or push a `v*` tag (it publishes to npm, GHCR and GitHub Releases) without the owner's explicit yes for that tag. See `website/docs/contributing/releasing.md`.
 - CI (`.github/workflows/ci.yml`) runs on pull requests and pushes to `main` only, not on branch pushes, so run the checks locally before pushing.
 
-## RULE #4 — Write it like a maintained open-source project
+## RULE #4 — Team rules: reviews, bugs and credits on GitHub
+Follow `AGENTS.md` at the repo root. In short:
+- A review of a PR is a GitHub review (`gh pr review <n> --comment --body-file <file>`) with line comments on the exact code, never a plain PR comment. First line: `Name (Position): PASS` / `FAIL` / `APPROVE` / `CHANGES`; the event stays `COMMENT` on the owner's own PRs.
+- Every finding not fixed in the same PR, and every bug found outside a PR, becomes a GitHub issue (`gh issue create`) with steps, expected, actual, evidence and a label (bug, qa, seo, security, design). The fixing PR says `Fixes #<n>`.
+- Every PR description, review and issue ends with a `Credits:` line: who built, reviewed, tested and discussed it, each as `Name (Position)`.
+- `@claude` or the `claude-review` label gets one bot review: once per finished feature, never on every push.
+- Keep it lean: one combined review per feature; QA once per finished feature and once per finished module; self-test small fixes; one agent at a time.
+- Sonnet or Opus 5.5 only, `effort: medium` at most, never Fable unless the owner says so. Never push the CPU to 100%.
+
+## RULE #5 — Write it like a maintained open-source project
 - Clear, descriptive names (`computeHostStatus`, not `calc`); files in kebab-case; types in PascalCase.
 - Comments explain *why* and the non-obvious (security reasons, truth rules, units). No comments that restate the code.
 - Exported functions and schemas get a short TSDoc comment. Units are explicit in names or docs (`Ms`, `Bytes`, `Percent`).
